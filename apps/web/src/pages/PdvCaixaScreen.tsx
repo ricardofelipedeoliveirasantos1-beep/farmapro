@@ -29,6 +29,7 @@ import {
   Printer,
   AlertCircle,
   Menu,
+  Loader2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.js';
 
@@ -57,61 +58,12 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
 }) => {
   const { usuario, filialAtiva, token } = useAuth();
 
-  // Estados da Venda
-  const [itens, setItens] = useState<ItemVendaPDV[]>([
-    {
-      produtoId: 'prod-001',
-      codigoBarras: '7891234567890',
-      nomeProduto: 'Dipirona Monoidratada 500 mg/mL',
-      laboratorio: 'Medley',
-      apresentacao: 'Gotas • Frasco 20 mL',
-      tipoMedicamento: 'Genérico',
-      quantidade: 1,
-      precoUnitarioCentavos: 890,
-      descontoCentavos: 0,
-      totalCentavos: 890,
-    },
-    {
-      produtoId: 'prod-002',
-      codigoBarras: '7892345678901',
-      nomeProduto: 'Losartana Potássica 50 mg',
-      laboratorio: 'Aché',
-      apresentacao: 'Cx c/ 30 comprimidos',
-      tipoMedicamento: 'Genérico',
-      quantidade: 2,
-      precoUnitarioCentavos: 1350,
-      descontoCentavos: 200,
-      totalCentavos: 2500,
-    },
-    {
-      produtoId: 'prod-003',
-      codigoBarras: '7893456789012',
-      nomeProduto: 'Paracetamol 750 mg',
-      laboratorio: 'Neo Química',
-      apresentacao: 'Cx c/ 20 comprimidos',
-      tipoMedicamento: 'Genérico',
-      quantidade: 1,
-      precoUnitarioCentavos: 1290,
-      descontoCentavos: 0,
-      totalCentavos: 1290,
-    },
-    {
-      produtoId: 'prod-004',
-      codigoBarras: '7894567890123',
-      nomeProduto: 'Omeprazol 20 mg',
-      laboratorio: 'Eurofarma',
-      apresentacao: 'Cx c/ 28 cápsulas',
-      tipoMedicamento: 'Referência',
-      quantidade: 1,
-      precoUnitarioCentavos: 2890,
-      descontoCentavos: 0,
-      totalCentavos: 2890,
-    },
-  ]);
+  // Estados da Venda (Inicia limpo para operação real no caixa)
+  const [itens, setItens] = useState<ItemVendaPDV[]>([]);
 
   // Informações do Atendente (vindo da Comanda do Balcão)
-  const [atendenteBalcao, setAtendenteBalcao] = useState<string>('Carlos Silva (Balcão 02)');
-  const [codigoComandaCarregada, setCodigoComandaCarregada] = useState<string>('PV-1048');
+  const [atendenteBalcao, setAtendenteBalcao] = useState<string>('');
+  const [codigoComandaCarregada, setCodigoComandaCarregada] = useState<string>('');
 
   // Input do leitor de comanda / EAN
   const [termoLeitor, setTermoLeitor] = useState<string>('');
@@ -120,14 +72,19 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
   const inputLeitorRef = useRef<HTMLInputElement>(null);
 
   // Cliente Opcional
-  const [clienteNome, setClienteNome] = useState<string>('João da Silva');
-  const [clienteCpf, setClienteCpf] = useState<string>('123.456.789-00');
+  const [clienteNome, setClienteNome] = useState<string>('');
+  const [clienteCpf, setClienteCpf] = useState<string>('');
 
   // Forma de Pagamento e Dinheiro
   const [formaSelecionada, setFormaSelecionada] = useState<FormaPagamento>('DINHEIRO');
-  const [valorRecebidoDinheiroStr, setValorRecebidoDinheiroStr] = useState<string>('100,00');
+  const [valorRecebidoDinheiroStr, setValorRecebidoDinheiroStr] = useState<string>('0,00');
   const [codigoVoucherInput, setCodigoVoucherInput] = useState<string>('');
   const [voucherValidado, setVoucherValidado] = useState<{ codigo: string; valorCentavos: number } | null>(null);
+
+  // Sessão de Caixa e Estado de Finalização
+  const [caixaSessaoId, setCaixaSessaoId] = useState<string>('');
+  const [salvandoVenda, setSalvandoVenda] = useState<boolean>(false);
+  const [erroFinalizacao, setErroFinalizacao] = useState<string | null>(null);
 
   // Modal de Conclusão / Recibo
   const [modalReciboAberto, setModalReciboAberto] = useState(false);
@@ -154,6 +111,31 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
   useEffect(() => {
     inputLeitorRef.current?.focus();
   }, []);
+
+  // Busca sessão ativa do caixa no backend
+  useEffect(() => {
+    let ativo = true;
+    async function carregarCaixaAtivo() {
+      if (!token) return;
+      try {
+        const res = await fetch('/api/caixa/ativo', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const dados = await res.json();
+          if (ativo && dados.dados?.id) {
+            setCaixaSessaoId(dados.dados.id);
+          }
+        }
+      } catch {
+        // Tratado na tentativa de venda
+      }
+    }
+    void carregarCaixaAtivo();
+    return () => {
+      ativo = false;
+    };
+  }, [token]);
 
   // Atalhos de teclado
   useEffect(() => {
@@ -320,18 +302,15 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
           setSucessoLeitor(`Comanda ${pv.codigoComanda} carregada com sucesso!`);
           setTermoLeitor('');
           return;
+        } else {
+          const errData = await res.json().catch(() => null);
+          setErroLeitor(errData?.mensagem || `Comanda "${termo}" não encontrada na base de dados.`);
+          setTermoLeitor('');
+          return;
         }
-      } catch (err) {
-        // Fallback demo caso offline ou backend simulado
-      }
-
-      // Demonstração local de fallback para teste visual imediato
-      if (termo.toUpperCase() === 'PV-1048') {
-        setCodigoComandaCarregada('PV-1048');
-        setAtendenteBalcao('Carlos Silva (Balcão 02)');
-        setClienteNome('João da Silva');
-        setClienteCpf('123.456.789-00');
-        setSucessoLeitor('Comanda PV-1048 carregada!');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Falha na comunicação com a API';
+        setErroLeitor(`Erro ao consultar comanda: ${msg}. Operação cancelada.`);
         setTermoLeitor('');
         return;
       }
@@ -379,17 +358,22 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
 
   // Finalizar Venda
   const handleFinalizarVenda = async () => {
+    if (salvandoVenda) return;
+    setErroFinalizacao(null);
+
     if (itens.length === 0) {
-      alert('Adicione pelo menos um produto ou carregue uma comanda para finalizar a venda.');
+      setErroFinalizacao('Adicione pelo menos um produto ou carregue uma comanda para finalizar a venda.');
       return;
     }
 
     if (formaSelecionada === 'DINHEIRO' && faltaReceberCentavos > 0) {
-      alert(
+      setErroFinalizacao(
         `Valor recebido insuficiente! Faltam ${formatarCentavosParaReal(faltaReceberCentavos)} para completar o pagamento.`
       );
       return;
     }
+
+    setSalvandoVenda(true);
 
     // Montar DTO de Venda
     const pagamentos = [
@@ -401,7 +385,7 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
     ];
 
     const vendaPayload = {
-      caixaSessaoId: 'sessao-caixa-01',
+      caixaSessaoId: caixaSessaoId || 'sessao-caixa-01',
       dispositivoId: 'pdv-01-terminal',
       codigoComanda: codigoComandaCarregada || undefined,
       itens: itens.map((it) => ({
@@ -416,11 +400,14 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
       trocoCentavos,
     };
 
+    const chaveIdempotencia = `pdv-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
     try {
       const res = await fetch('/api/vendas', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'x-idempotency-key': chaveIdempotencia,
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(vendaPayload),
@@ -428,35 +415,31 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
 
       if (res.ok) {
         const dados = await res.json();
+        const vendaConfirmada = dados.dados || dados.venda || {};
         setVendaFinalizada({
-          numeroCupom: dados.venda?.numeroCupom || 'CUP-2026-00481',
+          numeroCupom: vendaConfirmada.numeroCupom || `CUP-${vendaConfirmada.id?.slice(0, 8) || Date.now()}`,
           totalCentavos: totalAPagarCentavos,
           trocoCentavos,
           formaPagamento: formaSelecionada,
           valorRecebidoCentavos,
           itens: [...itens],
           cliente: clienteNome ? `${clienteNome} (CPF: ${clienteCpf})` : 'Consumidor Final',
-          atendente: atendenteBalcao,
+          atendente: atendenteBalcao || 'Atendente Balcão',
         });
         setModalReciboAberto(true);
+        setErroFinalizacao(null);
         return;
       }
-    } catch {
-      // continua para fallback de demonstração
-    }
 
-    // Fallback de demonstração visual
-    setVendaFinalizada({
-      numeroCupom: `CUP-${Math.floor(1000 + Math.random() * 9000)}`,
-      totalCentavos: totalAPagarCentavos,
-      trocoCentavos,
-      formaPagamento: formaSelecionada,
-      valorRecebidoCentavos: formaSelecionada === 'DINHEIRO' ? valorRecebidoCentavos : totalAPagarCentavos,
-      itens: [...itens],
-      cliente: clienteNome ? `${clienteNome} (CPF: ${clienteCpf})` : 'Consumidor Final',
-      atendente: atendenteBalcao,
-    });
-    setModalReciboAberto(true);
+      const dadosErro = await res.json().catch(() => null);
+      const msgErro = dadosErro?.mensagem || `Erro ${res.status} ao processar venda no servidor.`;
+      setErroFinalizacao(`Falha ao registrar venda: ${msgErro}. A operação NÃO foi concluída e NENHUM comprovante foi emitido.`);
+    } catch (netErr: unknown) {
+      const msg = netErr instanceof Error ? netErr.message : 'Falha de comunicação';
+      setErroFinalizacao(`Erro de conexão com o servidor da API: ${msg}. A venda NÃO foi confirmada e nenhum comprovante foi emitido.`);
+    } finally {
+      setSalvandoVenda(false);
+    }
   };
 
   const reiniciarVendaAposConclusao = () => {
@@ -982,15 +965,31 @@ export const PdvCaixaScreen: React.FC<PdvCaixaScreenProps> = ({
               </div>
             )}
 
+            {erroFinalizacao && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-300 text-red-800 text-xs flex items-start gap-2 shadow-xs">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span className="font-semibold leading-tight">{erroFinalizacao}</span>
+              </div>
+            )}
+
             {/* BOTÃO PRINCIPAL: FINALIZAR VENDA (F10) */}
             <button
               type="button"
               onClick={handleFinalizarVenda}
-              disabled={itens.length === 0 || (formaSelecionada === 'DINHEIRO' && faltaReceberCentavos > 0)}
-              className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-black text-base flex items-center justify-center gap-2 shadow-xs transition-all active:scale-[0.99]"
+              disabled={itens.length === 0 || salvandoVenda || (formaSelecionada === 'DINHEIRO' && faltaReceberCentavos > 0)}
+              className="w-full py-3.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-black text-base flex items-center justify-center gap-2 shadow-xs transition-all active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
             >
-              <CheckCircle2 className="w-5 h-5" />
-              <span>Finalizar Venda (F10)</span>
+              {salvandoVenda ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>Processando Venda no Servidor...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>Finalizar Venda (F10)</span>
+                </>
+              )}
             </button>
           </div>
         </div>

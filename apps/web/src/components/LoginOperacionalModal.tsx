@@ -120,7 +120,17 @@ export const LoginOperacionalModal: React.FC<LoginOperacionalModalProps> = ({
           throw netErr;
         }
 
-        // Validação local segura contra os colaboradores cadastrados
+        // Permite fallback local exclusivamente em modo de desenvolvimento se explicitamente autorizado
+        const permiteDemo = Boolean(
+          (import.meta as any).env?.DEV &&
+          (import.meta as any).env?.VITE_ALLOW_DEMO_AUTH === 'true'
+        );
+
+        if (!permiteDemo) {
+          throw new Error('Serviço de autenticação indisponível. Não foi possível conectar ao servidor da API.');
+        }
+
+        // Validação local de contingência em ambiente de desenvolvimento
         const validacao = VendedoresService.validarLoginOperacional(matLimpa, senhaLimpa, estacao);
         if (!validacao.sucesso || !validacao.dados) {
           throw new Error(validacao.mensagem || 'Falha na autenticação operacional.');

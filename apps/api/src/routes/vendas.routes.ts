@@ -6,6 +6,24 @@ import {
 } from '../middlewares/auth.middleware.js';
 import { CancelarVendaDTO, CriarVendaDTO } from '@farmapro/shared';
 
+interface IdempotenciaVendaRegistro {
+  dados: unknown;
+  expiraEm: number;
+}
+const cacheIdempotenciaVendas = new Map<string, IdempotenciaVendaRegistro>();
+
+function extrairChaveIdempotenciaVenda(
+  request: FastifyRequest,
+  tenant: { empresaId: string; filialId?: string },
+): string | null {
+  const bruta = request.headers['x-idempotency-key'];
+  const chave = Array.isArray(bruta) ? bruta[0] : bruta;
+  if (!chave || !String(chave).trim()) {
+    return null;
+  }
+  return `${tenant.empresaId}:${tenant.filialId || ''}:${String(chave).trim()}`;
+}
+
 export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
   /**
    * GET /api/vendas/produtos/pesquisa
@@ -79,10 +97,31 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
       });
     }
 
+    const chaveIdempotencia = extrairChaveIdempotenciaVenda(request, tenant);
+    if (chaveIdempotencia) {
+      const cacheada = cacheIdempotenciaVendas.get(chaveIdempotencia);
+      if (cacheada && cacheada.expiraEm > Date.now()) {
+        return reply.status(200).send({
+          sucesso: true,
+          dados: cacheada.dados,
+          idempotente: true,
+          mensagem: 'Venda já confirmada anteriormente (retorno idempotente).',
+        });
+      }
+    }
+
     try {
       const venda = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
         return await VendasService.criarVenda(client, body, tenant, operadorId);
       });
+
+      if (chaveIdempotencia) {
+        cacheIdempotenciaVendas.set(chaveIdempotencia, {
+          dados: venda,
+          expiraEm: Date.now() + 15 * 60 * 1000,
+        });
+      }
+
       return reply.status(201).send({
         sucesso: true,
         dados: venda,
@@ -96,6 +135,37 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
         mensagem: msg,
       });
     }
+  });
+
+  /**
+   * GET /api/vendas/situacao/:idempotencyKey
+   * Consulta a situação de uma venda após falha ou timeout de rede.
+   */
+  fastify.get('/api/vendas/situacao/:idempotencyKey', {
+    preHandler: [
+      exigirTenantAutenticado,
+      exigirPermissao('pdv:acesso'),
+    ],
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
+    const tenant = request.tenant!;
+    const { idempotencyKey } = request.params as { idempotencyKey: string };
+    const chave = `${tenant.empresaId}:${tenant.filialId || ''}:${idempotencyKey.trim()}`;
+    const cacheada = cacheIdempotenciaVendas.get(chave);
+
+    if (cacheada && cacheada.expiraEm > Date.now()) {
+      return reply.send({
+        sucesso: true,
+        confirmada: true,
+        dados: cacheada.dados,
+        mensagem: 'Venda confirmada com sucesso.',
+      });
+    }
+
+    return reply.send({
+      sucesso: true,
+      confirmada: false,
+      mensagem: 'Venda não confirmada ou chave de idempotência não localizada.',
+    });
   });
 
   /**

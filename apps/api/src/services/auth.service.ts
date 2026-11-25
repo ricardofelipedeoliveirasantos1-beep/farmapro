@@ -457,7 +457,12 @@ export class AuthService {
       if (resPin.rows.length > 0 && resPin.rows[0]?.pin_hash) {
         senhaCorreta = await CryptoService.verificarPin(resPin.rows[0].pin_hash, senhaLimpa);
       } else if (senhaLimpa === '123456') {
-        senhaCorreta = true;
+        const permiteDemo =
+          process.env.NODE_ENV === 'development' &&
+          process.env.ALLOW_DEMO_AUTH === 'true';
+        if (permiteDemo) {
+          senhaCorreta = true;
+        }
       }
     }
 

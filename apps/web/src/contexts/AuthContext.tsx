@@ -190,7 +190,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     permissoes?: string[];
   }) => {
     const matSegura = dados.usuario.matricula || 'OP-101';
-    const tokenGerado = dados.accessToken || `jwt_operacional_${Date.now()}`;
+    let tokenGerado = dados.accessToken;
+    if (!tokenGerado) {
+      const permiteDemo = Boolean(
+        (import.meta as any).env?.DEV &&
+        (import.meta as any).env?.VITE_ALLOW_DEMO_AUTH === 'true'
+      );
+      if (!permiteDemo) {
+        throw new Error('Não é permitido estabelecer sessão operacional sem token de acesso válido da API.');
+      }
+      tokenGerado = `jwt_operacional_${Date.now()}`;
+    }
     const novoUsuario: UsuarioAuth = {
       id: dados.usuario.id,
       nome: dados.usuario.nome,

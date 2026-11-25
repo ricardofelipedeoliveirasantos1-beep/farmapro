@@ -167,8 +167,12 @@ export async function rotasAutenticacao(fastify: FastifyInstance): Promise<void>
         msg.includes('AggregateError') ||
         !process.env.DATABASE_URL;
 
+      const permiteDemoEmDesenvolvimento =
+        process.env.NODE_ENV === 'development' &&
+        process.env.ALLOW_DEMO_AUTH === 'true';
+
       if (
-        process.env.NODE_ENV !== 'production' &&
+        permiteDemoEmDesenvolvimento &&
         ehErroConexaoOuAusencia &&
         demo &&
         (senhaLimpa === '123456' || senhaLimpa === '654321' || !senhaLimpa || estacao === 'BALCAO')
@@ -232,7 +236,9 @@ export async function rotasAutenticacao(fastify: FastifyInstance): Promise<void>
       return reply.status(statusCode).send({
         sucesso: false,
         erro: 'FALHA_AUTENTICACAO_OPERACIONAL',
-        mensagem: msg,
+        mensagem: ehErroConexaoOuAusencia
+          ? 'Serviço de autenticação indisponível. Não foi possível conectar ao servidor da API.'
+          : msg,
       });
     }
   });
