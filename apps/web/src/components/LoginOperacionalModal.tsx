@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.js';
 import { VendedoresService } from '../services/vendedoresService.js';
+import { PreVendasApiService } from '../services/preVendasApiService.js';
 
 interface LoginOperacionalModalProps {
   aberto: boolean;
@@ -83,7 +84,8 @@ export const LoginOperacionalModal: React.FC<LoginOperacionalModalProps> = ({
 
     try {
       try {
-        const res = await fetch('/api/auth/login-operacional', {
+        const urlLogin = PreVendasApiService.construirUrl('/auth/login-operacional');
+        const res = await fetch(urlLogin, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

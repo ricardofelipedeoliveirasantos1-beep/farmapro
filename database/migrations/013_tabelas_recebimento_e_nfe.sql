@@ -190,44 +190,55 @@ CREATE INDEX IF NOT EXISTS idx_rec_div_hist_recebimento ON recebimento_divergenc
 
 -- 6. ROW-LEVEL SECURITY (RLS) MULTIEMPRESA
 ALTER TABLE nfe_recebidas ENABLE ROW LEVEL SECURITY;
+ALTER TABLE nfe_recebidas FORCE ROW LEVEL SECURITY;
 ALTER TABLE nfe_recebida_itens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE nfe_recebida_itens FORCE ROW LEVEL SECURITY;
 ALTER TABLE recebimentos_mercadorias ENABLE ROW LEVEL SECURITY;
+ALTER TABLE recebimentos_mercadorias FORCE ROW LEVEL SECURITY;
 ALTER TABLE recebimento_mercadoria_itens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE recebimento_mercadoria_itens FORCE ROW LEVEL SECURITY;
 ALTER TABLE recebimento_divergencias_historico ENABLE ROW LEVEL SECURITY;
+ALTER TABLE recebimento_divergencias_historico FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS p_nfe_recebidas_isolamento ON nfe_recebidas;
 CREATE POLICY p_nfe_recebidas_isolamento ON nfe_recebidas
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+    WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 DROP POLICY IF EXISTS p_nfe_recebida_itens_isolamento ON nfe_recebida_itens;
 CREATE POLICY p_nfe_recebida_itens_isolamento ON nfe_recebida_itens
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 DROP POLICY IF EXISTS p_recebimentos_mercadorias_isolamento ON recebimentos_mercadorias;
 CREATE POLICY p_recebimentos_mercadorias_isolamento ON recebimentos_mercadorias
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+    WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 DROP POLICY IF EXISTS p_recebimento_mercadoria_itens_isolamento ON recebimento_mercadoria_itens;
 CREATE POLICY p_recebimento_mercadoria_itens_isolamento ON recebimento_mercadoria_itens
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 DROP POLICY IF EXISTS p_recebimento_divergencias_historico_isolamento ON recebimento_divergencias_historico;
 CREATE POLICY p_recebimento_divergencias_historico_isolamento ON recebimento_divergencias_historico
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 -- Permissões ao usuário de aplicação
 GRANT SELECT, INSERT, UPDATE, DELETE ON nfe_recebidas TO farmapro_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON nfe_recebida_itens TO farmapro_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON recebimentos_mercadorias TO farmapro_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON recebimento_mercadoria_itens TO farmapro_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON recebimento_divergencias_historico TO farmapro_app;
+GRANT SELECT, INSERT ON recebimento_divergencias_historico TO farmapro_app;
+
+-- Imutabilidade do histórico de divergências de recebimento
+DROP TRIGGER IF EXISTS trg_bloquear_mutacao_recebimento_divergencias ON recebimento_divergencias_historico;
+CREATE TRIGGER trg_bloquear_mutacao_recebimento_divergencias
+  BEFORE UPDATE OR DELETE ON recebimento_divergencias_historico
+  FOR EACH ROW EXECUTE FUNCTION impedir_alteracao_registro_imutavel();

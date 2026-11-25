@@ -55,7 +55,7 @@ export class PreVendaService {
         COALESCE(pcb.codigo_barras, '') AS codigo_barras,
         p.nome_comercial,
         p.nome_generico,
-        COALESCE(mdf.principio_ativo, p.nome_generico, '') AS principio_ativo,
+        COALESCE(mdf.principio_ativo_dci, p.nome_generico, '') AS principio_ativo,
         p.apresentacao,
         p.fabricante,
         p.tipo_produto,
@@ -75,7 +75,7 @@ export class PreVendaService {
         AND (
           p.nome_comercial ILIKE $3
           OR p.nome_generico ILIKE $3
-          OR mdf.principio_ativo ILIKE $3
+          OR mdf.principio_ativo_dci ILIKE $3
           OR p.fabricante ILIKE $3
           OR pcb.codigo_barras = $4
           OR p.id::text = $4
@@ -271,8 +271,9 @@ export class PreVendaService {
       });
     }
 
-    const descontoGlobalCentavos = dto.descontoCentavos || 0;
-    const totalDesconto = descontoItensCentavos + descontoGlobalCentavos;
+    // O frontend envia descontoGlobalCentavos; aceitamos o campo legado como compatibilidade.
+    const descontoGlobalCentavos = dto.descontoGlobalCentavos ?? dto.descontoCentavos ?? 0;
+    const totalDesconto = Math.min(subtotalCentavos, descontoItensCentavos + descontoGlobalCentavos);
     const totalCentavos = Math.max(0, subtotalCentavos - totalDesconto);
 
     // Inserção da Pré-Venda
@@ -452,7 +453,7 @@ export class PreVendaService {
       JOIN usuarios u ON u.id = pv.atendente_id
       WHERE pv.empresa_id = $1 
         AND pv.filial_id = $2 
-        AND UPPER(pv.codigo_comanda) = $3;
+        AND (UPPER(pv.codigo_comanda) = $3 OR LOWER(pv.id::text) = LOWER($3));
     `;
 
     const res = await client.query<{
@@ -586,11 +587,12 @@ export class PreVendaService {
         pv.status,
         pv.validade_minutos,
         pv.observacoes,
-        pv.criado_em
+        pv.criado_em,
+        pv.atualizado_em
       FROM pre_vendas pv
-      JOIN usuarios u ON u.id = pv.atendente_id
+      LEFT JOIN usuarios u ON u.id = pv.atendente_id
       WHERE pv.empresa_id = $1 
-        AND pv.filial_id = $2 
+        AND ($2::UUID IS NULL OR pv.filial_id = $2::UUID)
         AND pv.status = 'PENDENTE'
       ORDER BY pv.criado_em DESC
       LIMIT 50;
@@ -614,9 +616,10 @@ export class PreVendaService {
       validade_minutos: number;
       observacoes: string | null;
       criado_em: string;
-    }>(sql, [tenant.empresaId, tenant.filialId]);
+      atualizado_em: string | null;
+    }>(sql, [tenant.empresaId, tenant.filialId || null]);
 
-    return res.rows.map((pv) => ({
+    const preVendas = res.rows.map((pv) => ({
       id: pv.id,
       empresaId: pv.empresa_id,
       filialId: pv.filial_id,
@@ -630,11 +633,19 @@ export class PreVendaService {
       subtotalCentavos: Number(pv.subtotal_centavos),
       descontoCentavos: Number(pv.desconto_centavos),
       totalCentavos: Number(pv.total_centavos),
-      status: pv.status as any,
+      status: pv.status as PreVenda['status'],
       validadeMinutos: Number(pv.validade_minutos),
       observacoes: pv.observacoes || undefined,
       criadoEm: pv.criado_em,
+      atualizadoEm: pv.atualizado_em || undefined,
       itens: [],
+    }));
+
+    // A fila precisa carregar os itens para permitir edição após recarregar a página.
+    const itensPorPreVenda = await this.carregarItensEmLote(client, preVendas.map((pv) => pv.id));
+    return preVendas.map((pv) => ({
+      ...pv,
+      itens: itensPorPreVenda.get(pv.id) || [],
     }));
   }
 
@@ -674,11 +685,12 @@ export class PreVendaService {
         pv.status,
         pv.validade_minutos,
         pv.observacoes,
-        pv.criado_em
+        pv.criado_em,
+        pv.atualizado_em
       FROM pre_vendas pv
-      JOIN usuarios u ON u.id = pv.atendente_id
+      LEFT JOIN usuarios u ON u.id = pv.atendente_id
       WHERE pv.empresa_id = $1 
-        AND pv.filial_id = $2 
+        AND ($2::UUID IS NULL OR pv.filial_id = $2::UUID)
         AND (
           pv.codigo_comanda ILIKE $3
           OR pv.cliente_nome ILIKE $3
@@ -706,9 +718,10 @@ export class PreVendaService {
       validade_minutos: number;
       observacoes: string | null;
       criado_em: string;
-    }>(sql, [tenant.empresaId, tenant.filialId, termoLike, termoDigitos, termoDigitosLike || '%']);
+      atualizado_em: string | null;
+    }>(sql, [tenant.empresaId, tenant.filialId || null, termoLike, termoDigitos, termoDigitosLike || '%']);
 
-    return res.rows.map((pv) => ({
+    const preVendas = res.rows.map((pv) => ({
       id: pv.id,
       empresaId: pv.empresa_id,
       filialId: pv.filial_id,
@@ -722,11 +735,18 @@ export class PreVendaService {
       subtotalCentavos: Number(pv.subtotal_centavos),
       descontoCentavos: Number(pv.desconto_centavos),
       totalCentavos: Number(pv.total_centavos),
-      status: pv.status as any,
+      status: pv.status as PreVenda['status'],
       validadeMinutos: Number(pv.validade_minutos),
       observacoes: pv.observacoes || undefined,
       criadoEm: pv.criado_em,
+      atualizadoEm: pv.atualizado_em || undefined,
       itens: [],
+    }));
+
+    const itensPorPreVenda = await this.carregarItensEmLote(client, preVendas.map((pv) => pv.id));
+    return preVendas.map((pv) => ({
+      ...pv,
+      itens: itensPorPreVenda.get(pv.id) || [],
     }));
   }
 
@@ -1074,12 +1094,18 @@ export class PreVendaService {
       });
     }
 
+    const resAtendente = await client.query<{ nome: string }>(
+      `SELECT nome FROM usuarios WHERE id = $1`,
+      [preVendaAtual.atendente_id],
+    );
+
     return {
       id: preVendaId,
       empresaId: tenant.empresaId,
       filialId: filialId || '',
       codigoComanda: preVendaAtual.codigo_comanda, // Rigorosamente preservado
       atendenteId: preVendaAtual.atendente_id,
+      atendenteNome: resAtendente.rows[0]?.nome || 'Atendente',
       identificacaoBalcao: preVendaAtual.identificacao_balcao,
       clienteId: dto.clienteId,
       clienteNome: dto.clienteNome,
@@ -1094,5 +1120,77 @@ export class PreVendaService {
       atualizadoEm: new Date().toISOString(),
       itens: itensRetorno,
     };
+  }
+
+  /**
+   * Carrega em lote os itens das pré-vendas listadas, garantindo que a fila do
+   * Balcão contenha os dados necessários para reabrir/editar a comanda após F5.
+   */
+  private static async carregarItensEmLote(
+    client: pg.PoolClient | pg.Pool,
+    preVendaIds: string[],
+  ): Promise<Map<string, PreVendaItem[]>> {
+    const mapa = new Map<string, PreVendaItem[]>();
+    if (preVendaIds.length === 0) {
+      return mapa;
+    }
+
+    const placeholders = preVendaIds.map((_, indice) => `$${indice + 1}`).join(', ');
+
+    const res = await client.query<{
+      id: string;
+      empresa_id: string;
+      filial_id: string;
+      pre_venda_id: string;
+      produto_id: string;
+      lote_id: string | null;
+      numero_item: number;
+      codigo_barras: string | null;
+      nome_produto: string;
+      apresentacao: string | null;
+      quantidade: string | number;
+      preco_unitario_centavos: string | number;
+      desconto_unitario_centavos: string | number;
+      total_item_centavos: string | number;
+      exige_receita: boolean;
+      classificacao_receita: string | null;
+      criado_em: string;
+    }>(
+      `
+      SELECT *
+      FROM pre_venda_itens
+      WHERE pre_venda_id IN (${placeholders})
+      ORDER BY pre_venda_id ASC, numero_item ASC;
+      `,
+      preVendaIds,
+    );
+
+    for (const row of res.rows) {
+      const item: PreVendaItem = {
+        id: row.id,
+        empresaId: row.empresa_id,
+        filialId: row.filial_id,
+        preVendaId: row.pre_venda_id,
+        produtoId: row.produto_id,
+        loteId: row.lote_id || undefined,
+        numeroItem: Number(row.numero_item),
+        codigoBarras: row.codigo_barras || undefined,
+        nomeProduto: row.nome_produto,
+        apresentacao: row.apresentacao || undefined,
+        quantidade: Number(row.quantidade),
+        precoUnitarioCentavos: Number(row.preco_unitario_centavos),
+        descontoUnitarioCentavos: Number(row.desconto_unitario_centavos),
+        totalItemCentavos: Number(row.total_item_centavos),
+        exigeReceita: row.exige_receita,
+        classificacaoReceita: row.classificacao_receita || undefined,
+        criadoEm: row.criado_em,
+      };
+
+      const lista = mapa.get(row.pre_venda_id) || [];
+      lista.push(item);
+      mapa.set(row.pre_venda_id, lista);
+    }
+
+    return mapa;
   }
 }

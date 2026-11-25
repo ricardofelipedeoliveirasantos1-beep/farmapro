@@ -7,8 +7,6 @@ import {
 import { CancelarVendaDTO, CriarVendaDTO } from '@farmapro/shared';
 
 export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
-  const pool = fastify.db.pool;
-
   /**
    * GET /api/vendas/produtos/pesquisa
    * Pesquisa rápida de medicamentos e produtos para balcão PDV.
@@ -37,10 +35,12 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    const produtos = await VendasService.pesquisarProdutos(pool, {
-      empresaId: tenant.empresaId,
-      filialId: tenant.filialId,
-      termoBusca: q,
+    const produtos = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await VendasService.pesquisarProdutos(client, {
+        empresaId: tenant.empresaId,
+        filialId: tenant.filialId!,
+        termoBusca: q,
+      });
     });
 
     return reply.send({
@@ -80,7 +80,9 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const venda = await VendasService.criarVenda(pool, body, tenant, operadorId);
+      const venda = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await VendasService.criarVenda(client, body, tenant, operadorId);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: venda,
@@ -132,7 +134,9 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const resultado = await VendasService.cancelarVenda(pool, body, tenant, operadorId);
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await VendasService.cancelarVenda(client, body, tenant, operadorId);
+      });
       return reply.send({
         sucesso: true,
         dados: resultado.venda,
@@ -172,7 +176,9 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
 
     const { vendaId } = request.params as { vendaId: string };
 
-    const venda = await VendasService.obterVendaPorId(pool, tenant.empresaId, tenant.filialId, vendaId);
+    const venda = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await VendasService.obterVendaPorId(client, tenant.empresaId, tenant.filialId!, vendaId);
+    });
     if (!venda) {
       return reply.status(404).send({
         sucesso: false,
@@ -213,11 +219,13 @@ export async function rotasVendas(fastify: FastifyInstance): Promise<void> {
       limite?: string;
     };
 
-    const vendas = await VendasService.listarVendas(pool, tenant.empresaId, tenant.filialId, {
-      status: query.status,
-      dataInicio: query.dataInicio,
-      dataFim: query.dataFim,
-      limite: query.limite ? Number(query.limite) : 50,
+    const vendas = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await VendasService.listarVendas(client, tenant.empresaId, tenant.filialId!, {
+        status: query.status,
+        dataInicio: query.dataInicio,
+        dataFim: query.dataFim,
+        limite: query.limite ? Number(query.limite) : 50,
+      });
     });
 
     return reply.send({

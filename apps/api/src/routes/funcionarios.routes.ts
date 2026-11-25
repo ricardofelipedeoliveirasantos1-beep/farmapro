@@ -7,8 +7,6 @@ import {
 } from '../middlewares/auth.middleware.js';
 
 export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void> {
-  const pool = fastify.db.pool;
-
   /**
    * GET /api/funcionarios
    * Lista colaboradores da empresa ativa.
@@ -20,8 +18,10 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
-    const funcionarios = await FuncionariosService.listarFuncionarios(pool, empresaId);
+    const tenant = request.tenant!;
+    const funcionarios = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await FuncionariosService.listarFuncionarios(client, tenant.empresaId);
+    });
 
     return reply.send({
       sucesso: true,
@@ -40,7 +40,7 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
+    const tenant = request.tenant!;
     const autorId = request.usuario!.sub;
     const body = request.body as CriarFuncionarioInput;
 
@@ -53,7 +53,9 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
     }
 
     try {
-      const novo = await FuncionariosService.cadastrarFuncionario(pool, empresaId, body, autorId);
+      const novo = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await FuncionariosService.cadastrarFuncionario(client, tenant.empresaId, body, autorId);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: novo,
@@ -80,7 +82,7 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
+    const tenant = request.tenant!;
     const { id } = request.params as { id: string };
     const { status } = request.body as { status?: 'ATIVO' | 'BLOQUEADO' | 'INATIVO' };
 
@@ -93,7 +95,9 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
     }
 
     try {
-      await FuncionariosService.alterarStatusFuncionario(pool, empresaId, id, status);
+      await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        await FuncionariosService.alterarStatusFuncionario(client, tenant.empresaId, id, status);
+      });
       return reply.send({
         sucesso: true,
         mensagem: `Status do funcionário alterado para ${status}.`,
@@ -119,8 +123,7 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
-    const filialId = request.tenant!.filialId || '';
+    const tenant = request.tenant!;
     const { id: usuarioId } = request.params as { id: string };
     const { pin, dispositivoId } = request.body as { pin?: string; dispositivoId?: string };
 
@@ -133,12 +136,14 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
     }
 
     try {
-      const res = await FuncionariosService.configurarPinDispositivo(pool, {
-        empresaId,
-        filialId,
-        usuarioId,
-        dispositivoId,
-        pinNovo: pin,
+      const res = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await FuncionariosService.configurarPinDispositivo(client, {
+          empresaId: tenant.empresaId,
+          filialId: tenant.filialId || '',
+          usuarioId,
+          dispositivoId,
+          pinNovo: pin,
+        });
       });
       return reply.send(res);
     } catch (err: unknown) {
@@ -161,14 +166,15 @@ export async function rotasFuncionarios(fastify: FastifyInstance): Promise<void>
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
-    const filialId = request.tenant!.filialId || '';
+    const tenant = request.tenant!;
     const { id: usuarioId } = request.params as { id: string };
 
-    const perms = await FuncionariosService.obterPermissoesEfetivasPreview(pool, {
-      usuarioId,
-      empresaId,
-      filialId,
+    const perms = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await FuncionariosService.obterPermissoesEfetivasPreview(client, {
+        usuarioId,
+        empresaId: tenant.empresaId,
+        filialId: tenant.filialId || '',
+      });
     });
 
     if (!perms) {

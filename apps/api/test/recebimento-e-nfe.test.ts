@@ -225,6 +225,32 @@ describe('FarmaPro — Etapa 09: Recebimento de Mercadorias e Importação de XM
         ('${usuarioGerenteBId}', 'Juliana Gerente B', 'gerente@farmab.com.br', '$argon2id$v=19$m=65536,t=3,p=4$dummyhash', '44444444444', 'ATIVO')
       ON CONFLICT DO NOTHING;
 
+      -- Cargos
+      INSERT INTO cargos (id, empresa_id, nome, nivel_acesso)
+      VALUES
+        ('cccccccc-1111-4000-8000-000000000001', '${empresaAId}', 'Gerente Geral', 'GERENTE'),
+        ('cccccccc-2222-4000-8000-000000000002', '${empresaAId}', 'Conferente', 'ATENDENTE'),
+        ('cccccccc-3333-4000-8000-000000000003', '${empresaBId}', 'Gerente B', 'GERENTE')
+      ON CONFLICT DO NOTHING;
+
+      -- Vínculos de Usuários com Empresas
+      INSERT INTO usuarios_empresas (usuario_id, empresa_id, papel_empresa)
+      VALUES
+        ('${usuarioDiretorAId}', '${empresaAId}', 'PROPRIETARIO'),
+        ('${usuarioGerenteAId}', '${empresaAId}', 'ADMINISTRADOR'),
+        ('${usuarioConferenteAId}', '${empresaAId}', 'COLABORADOR'),
+        ('${usuarioGerenteBId}', '${empresaBId}', 'ADMINISTRADOR')
+      ON CONFLICT DO NOTHING;
+
+      -- Vínculos de Usuários com Filiais
+      INSERT INTO usuarios_filiais (usuario_id, empresa_id, filial_id, cargo_id)
+      VALUES
+        ('${usuarioGerenteAId}', '${empresaAId}', '${filialA1Id}', 'cccccccc-1111-4000-8000-000000000001'),
+        ('${usuarioConferenteAId}', '${empresaAId}', '${filialA1Id}', 'cccccccc-2222-4000-8000-000000000002'),
+        ('${usuarioConferenteAId}', '${empresaAId}', '${filialA2Id}', 'cccccccc-2222-4000-8000-000000000002'),
+        ('${usuarioGerenteBId}', '${empresaBId}', '${filialB1Id}', 'cccccccc-3333-4000-8000-000000000003')
+      ON CONFLICT DO NOTHING;
+
       -- Produtos
       INSERT INTO produtos (id, empresa_id, nome_comercial, nome_generico, fabricante, apresentacao, unidade_medida, tipo_produto, fracionavel, status)
       VALUES 

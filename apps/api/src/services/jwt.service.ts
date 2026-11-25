@@ -20,10 +20,12 @@ export interface PayloadAccessToken {
 export class JwtService {
   /**
    * Assina e gera um Access Token JWT.
+   * Sessões operacionais de PDV / Balcão com PIN ou Matrícula possuem validade de turno (8h).
    */
-  static gerarAccessToken(payload: PayloadAccessToken): string {
+  static gerarAccessToken(payload: PayloadAccessToken, expiresIn?: string): string {
+    const validade = expiresIn || (payload.origemPin ? '8h' : JWT_EXPIRES_IN);
     return jwt.sign(payload, JWT_SECRET, {
-      expiresIn: JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+      expiresIn: validade as jwt.SignOptions['expiresIn'],
       issuer: 'farmapro-auth',
       audience: 'farmapro-app',
     });

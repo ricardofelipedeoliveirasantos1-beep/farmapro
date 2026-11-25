@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 import { ContextoTenant } from '@farmapro/shared';
+import { PreVendasApiService } from '../services/preVendasApiService.js';
 
 export interface UsuarioAuth {
   id: string;
@@ -149,6 +150,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [origemPin, setOrigemPin] = useState<boolean>(true);
   const [carregando, setCarregando] = useState<boolean>(false);
   const [erroAuth, setErroAuth] = useState<string | null>(null);
+
+  // Sincroniza e renova token assinado JWT válido com a API caso o atual seja ausente, transitório ou expirado
+  useEffect(() => {
+    if (!token || token.startsWith('jwt_operacional_') || PreVendasApiService.isTokenExpirado(token)) {
+      const mat = usuario?.matricula || '01';
+      void PreVendasApiService.obterTokenOperacionalValido(mat).then((novoToken) => {
+        if (novoToken) {
+          setToken(novoToken);
+        }
+      });
+    }
+  }, [token, usuario?.matricula]);
+
+  // Escuta atualizações de token emitidas pelo PreVendasApiService
+  useEffect(() => {
+    const handleTokenAtualizado = (e: Event) => {
+      const custom = e as CustomEvent<{ token: string }>;
+      if (custom.detail?.token) {
+        setToken(custom.detail.token);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('farmapro:token-atualizado', handleTokenAtualizado);
+      return () => {
+        window.removeEventListener('farmapro:token-atualizado', handleTokenAtualizado);
+      };
+    }
+    return undefined;
+  }, []);
 
   // Define sessão operacional (Matrícula + Senha) com persistência segura
   const setSessaoOperacional = (dados: {

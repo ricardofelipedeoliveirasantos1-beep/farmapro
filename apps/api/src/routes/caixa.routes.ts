@@ -12,8 +12,6 @@ import {
 } from '@farmapro/shared';
 
 export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
-  const pool = fastify.db.pool;
-
   /**
    * POST /api/caixa/abrir
    * Abre uma sessão de caixa para o terminal/dispositivo na filial.
@@ -45,7 +43,9 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const sessao = await CaixaService.abrirCaixa(pool, body, tenant, usuarioId);
+      const sessao = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await CaixaService.abrirCaixa(client, body, tenant, usuarioId);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: sessao,
@@ -88,7 +88,9 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const mov = await CaixaService.registrarMovimentacao(pool, body, tenant, usuarioId);
+      const mov = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await CaixaService.registrarMovimentacao(client, body, tenant, usuarioId);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: mov,
@@ -127,7 +129,9 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const resultado = await CaixaService.trocarOperador(pool, body, tenant, autorizadorId);
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await CaixaService.trocarOperador(client, body, tenant, autorizadorId);
+      });
       return reply.send({
         sucesso: true,
         dados: resultado,
@@ -165,7 +169,9 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const sessaoFechada = await CaixaService.fecharCaixa(pool, body, tenant, usuarioId);
+      const sessaoFechada = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await CaixaService.fecharCaixa(client, body, tenant, usuarioId);
+      });
       return reply.send({
         sucesso: true,
         dados: sessaoFechada,
@@ -202,12 +208,14 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
 
     const { dispositivoId } = request.query as { dispositivoId?: string };
 
-    const caixaAtivo = await CaixaService.obterCaixaAtivo(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      dispositivoId,
-    );
+    const caixaAtivo = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await CaixaService.obterCaixaAtivo(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        dispositivoId,
+      );
+    });
 
     return reply.send({
       sucesso: true,
@@ -237,12 +245,14 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
     const { caixaSessaoId } = request.params as { caixaSessaoId: string };
 
     try {
-      const resumo = await CaixaService.obterResumoCaixa(
-        pool,
-        tenant.empresaId,
-        tenant.filialId,
-        caixaSessaoId,
-      );
+      const resumo = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await CaixaService.obterResumoCaixa(
+          client,
+          tenant.empresaId,
+          tenant.filialId!,
+          caixaSessaoId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -279,12 +289,14 @@ export async function rotasCaixa(fastify: FastifyInstance): Promise<void> {
 
     const { caixaSessaoId } = request.params as { caixaSessaoId: string };
 
-    const movs = await CaixaService.listarMovimentacoes(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      caixaSessaoId,
-    );
+    const movs = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await CaixaService.listarMovimentacoes(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        caixaSessaoId,
+      );
+    });
 
     return reply.send({
       sucesso: true,

@@ -16,6 +16,13 @@ export function obterPool(): pg.Pool {
 
   const config = obterConfiguracaoBanco();
 
+  const sslConfig = config.ssl
+    ? {
+        rejectUnauthorized: config.sslRejectUnauthorized,
+        ca: config.sslCa || undefined,
+      }
+    : false;
+
   poolInstancia = new Pool({
     connectionString: config.connectionString,
     host: config.connectionString ? undefined : config.host,
@@ -23,11 +30,13 @@ export function obterPool(): pg.Pool {
     database: config.connectionString ? undefined : config.database,
     user: config.connectionString ? undefined : config.user,
     password: config.connectionString ? undefined : config.password,
-    ssl: config.ssl ? { rejectUnauthorized: false } : false,
+    ssl: sslConfig,
     min: config.minPool,
     max: config.maxPool,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: config.timeoutMs,
+    statement_timeout: config.statementTimeoutMs,
+    keepAlive: config.keepAlive,
   });
 
   poolInstancia.on('error', (err) => {
@@ -91,25 +100,31 @@ export async function verificarSaudeBanco(): Promise<{
 export async function executarTransacaoTenant<T>(
   tenant: ContextoTenant,
   operacao: (client: pg.PoolClient) => Promise<T>,
+  poolOverride?: pg.Pool,
 ): Promise<T> {
-  const pool = obterPool();
+  const pool = poolOverride || obterPool();
   const client = await pool.connect();
 
   try {
     await client.query('BEGIN;');
 
-    // 1. Alterna papel para farmapro_app (sem BYPASSRLS)
-    await client.query('SET LOCAL ROLE farmapro_app;');
+    // 1. Alterna papel operacional para farmapro_app (sem BYPASSRLS)
+    try {
+      await client.query('SET LOCAL ROLE farmapro_app;');
+    } catch (err: any) {
+      console.warn('[ERRO DE SEGURANÇA MULTI-TENANT]: Falha ao alternar papel para farmapro_app:', err.message);
+      throw new Error(`Falha de segurança ao isolar sessão multi-tenant: ${err.message}`);
+    }
 
-    // 2. Define o contexto de Tenant da transação de forma parametrizada
+    // 2. Define o contexto de Tenant da transação de forma estritamente parametrizada (sem concatenação SQL)
     if (tenant.empresaId) {
-      await client.query(`SET LOCAL app.current_empresa_id = '${tenant.empresaId}';`);
+      await client.query('SELECT set_config($1, $2, true);', ['app.current_empresa_id', tenant.empresaId]);
     }
     if (tenant.filialId) {
-      await client.query(`SET LOCAL app.current_filial_id = '${tenant.filialId}';`);
+      await client.query('SELECT set_config($1, $2, true);', ['app.current_filial_id', tenant.filialId]);
     }
     if (tenant.usuarioId) {
-      await client.query(`SET LOCAL app.current_usuario_id = '${tenant.usuarioId}';`);
+      await client.query('SELECT set_config($1, $2, true);', ['app.current_usuario_id', tenant.usuarioId]);
     }
 
     // 3. Executa a operação do caso de uso
@@ -123,7 +138,7 @@ export async function executarTransacaoTenant<T>(
     await client.query('ROLLBACK;');
     throw erro;
   } finally {
-    // 5. Devolve o cliente ao pool (SET LOCAL foi revertido com o término da transação)
+    // 5. Devolve o cliente ao pool (SET LOCAL e set_config is_local expiram automaticamente)
     client.release();
   }
 }

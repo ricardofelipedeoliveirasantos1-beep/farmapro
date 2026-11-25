@@ -1,20 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  UserCheck,
+  User,
+  Plus,
   X,
+  Check,
+  Contact,
+  Store,
   AlertCircle,
-  CheckCircle2,
-  ArrowRight,
-  Lock,
-  Hash,
+  Loader2,
 } from 'lucide-react';
 import { VendedoresService, ResultadoValidacaoVendedor } from '../../services/vendedoresService.js';
 import { VendedorResponsavel } from '../../types/balcao.js';
 
-interface IdentificarVendedorModalProps {
+export interface IdentificarVendedorModalProps {
   aberto: boolean;
   matriculaInicial?: string;
   acao?: 'SALVAR' | 'IMPRIMIR';
+  salvando?: boolean;
+  erroSalvamento?: string | null;
   aoConfirmar: (vendedor: VendedorResponsavel) => void;
   aoFechar: () => void;
 }
@@ -22,35 +25,32 @@ interface IdentificarVendedorModalProps {
 export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> = ({
   aberto,
   matriculaInicial = '',
-  acao = 'SALVAR',
+  acao: _acao = 'SALVAR',
+  salvando = false,
+  erroSalvamento = null,
   aoConfirmar,
   aoFechar,
 }) => {
   const [matricula, setMatricula] = useState<string>('');
-  const [senha, setSenha] = useState<string>('');
   const [resultado, setResultado] = useState<ResultadoValidacaoVendedor | null>(null);
-  const [etapa, setEtapa] = useState<'INPUT' | 'CONFIRMACAO'>('INPUT');
 
   const inputMatriculaRef = useRef<HTMLInputElement>(null);
-  const inputSenhaRef = useRef<HTMLInputElement>(null);
-  const btnConfirmarRef = useRef<HTMLButtonElement>(null);
 
-  // Inicializa estado e foca ao abrir
+  // Inicializa estado e foca o campo de matrícula ao abrir
   useEffect(() => {
     if (aberto) {
-      // Aceita matrícula numérica inicial (preservando zeros à esquerda se fornecido)
       const inicialLimpa = (matriculaInicial || '').replace(/\D/g, '');
-      setMatricula(inicialLimpa);
-      setSenha('');
-      setResultado(null);
-      setEtapa('INPUT');
+      const matFinal = inicialLimpa || '01'; // Default demonstrativo 01 (Carlos Silva)
+      setMatricula(matFinal);
+
+      // Validação em tempo real imediata
+      const res = VendedoresService.consultarVendedor(matFinal);
+      setResultado(res);
 
       setTimeout(() => {
         if (inputMatriculaRef.current) {
           inputMatriculaRef.current.focus();
-          if (inicialLimpa) {
-            inputMatriculaRef.current.select();
-          }
+          inputMatriculaRef.current.select();
         }
       }, 50);
     }
@@ -58,74 +58,52 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
 
   if (!aberto) return null;
 
-  // Validação estrita: somente dígitos numéricos
+  // Validação estrita: somente dígitos numéricos com feedback instantâneo
   const handleMatriculaChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const apenasNumeros = e.target.value.replace(/\D/g, '');
     setMatricula(apenasNumeros);
-    setResultado(null);
-    setEtapa('INPUT');
+
+    if (apenasNumeros) {
+      const res = VendedoresService.consultarVendedor(apenasNumeros);
+      setResultado(res);
+    } else {
+      setResultado(null);
+    }
   };
 
-  const handleSenhaChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const apenasDigitos = e.target.value.replace(/\D/g, '').slice(0, 6);
-    setSenha(apenasDigitos);
-    setResultado(null);
-  };
+  // Submissão do vendedor identificado
+  const handleConfirmar = () => {
+    if (salvando) return;
 
-  // 1º ENTER: Valida matrícula e senha e consulta o vendedor
-  const handleValidarPrimeiraEtapa = () => {
     const matLimpa = matricula.trim();
     if (!matLimpa) {
       setResultado({
         valido: false,
-        mensagemErro: 'Informe a matrícula numérica do vendedor (ex: 01, 02).',
+        mensagemErro: 'Informe a matrícula numérica do vendedor (ex.: 01, 02).',
       });
       inputMatriculaRef.current?.focus();
       return;
     }
 
-    if (!senha) {
-      setResultado({
-        valido: false,
-        mensagemErro: 'Informe a senha de 6 dígitos do vendedor.',
-      });
-      inputSenhaRef.current?.focus();
-      return;
-    }
-
-    const res = VendedoresService.consultarVendedor(matLimpa, senha);
+    const res = VendedoresService.consultarVendedor(matLimpa);
     setResultado(res);
 
     if (res.valido && res.vendedor) {
-      setEtapa('CONFIRMACAO');
-      setTimeout(() => {
-        btnConfirmarRef.current?.focus();
-      }, 50);
+      aoConfirmar(res.vendedor);
     } else {
-      setEtapa('INPUT');
-    }
-  };
-
-  // 2º ENTER: Confirmação final do vendedor identificado
-  const handleConfirmarFinal = () => {
-    if (etapa === 'CONFIRMACAO' && resultado?.valido && resultado.vendedor) {
-      aoConfirmar(resultado.vendedor);
-    } else {
-      handleValidarPrimeiraEtapa();
+      inputMatriculaRef.current?.focus();
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (etapa === 'CONFIRMACAO') {
-        handleConfirmarFinal();
-      } else {
-        handleValidarPrimeiraEtapa();
-      }
+      handleConfirmar();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      aoFechar();
+      if (!salvando) {
+        aoFechar();
+      }
     }
   };
 
@@ -134,45 +112,84 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-identificar-vendedor-titulo"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-2xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150"
     >
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-sm w-full overflow-hidden text-slate-800">
-        {/* Cabeçalho Simplificado */}
-        <div className="bg-gradient-to-r from-blue-700 to-blue-600 p-4 text-white flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-white/10 rounded-xl">
-              <UserCheck className="w-5 h-5 text-white" />
+      <div className="relative w-full max-w-[470px] bg-[#f0f4f9] rounded-[26px] shadow-[0_20px_50px_rgba(0,18,60,0.4),0_0_0_1px_rgba(255,255,255,0.8)_inset] overflow-hidden border border-slate-200/60 text-slate-800">
+        {/* 1. Cabeçalho Azul Royal Profundo com Iluminação Ciano e Logotipo FarmaPro */}
+        <div className="relative overflow-hidden bg-gradient-to-r from-[#00174c] via-[#003893] to-[#001445] px-4 py-3.5 text-white select-none">
+          {/* Efeito de iluminação ciano ambiente superior */}
+          <div className="absolute -top-10 left-1/2 -translate-x-1/2 w-64 h-24 bg-cyan-400/25 rounded-full blur-2xl pointer-events-none" />
+
+          <div className="relative z-10 flex items-center justify-between">
+            {/* Bloco Esquerdo: Logo FarmaPro + Divisória + Badge Vendedor + Títulos */}
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              {/* Logotipo FarmaPro Oficial */}
+              <div className="flex items-center gap-1.5">
+                <div className="w-7 h-7 rounded-lg bg-blue-600/40 border border-cyan-400/80 flex items-center justify-center shadow-[0_0_10px_rgba(34,211,238,0.5)] shrink-0">
+                  <Plus className="w-4 h-4 text-cyan-300 stroke-[3]" />
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[15px] font-black tracking-tight text-white leading-none">
+                    FarmaPro
+                  </span>
+                  <span className="text-[7.5px] font-medium text-cyan-200/90 tracking-tight leading-tight mt-0.5">
+                    Gestão Farmacêutica Inteligente
+                  </span>
+                </div>
+              </div>
+
+              {/* Separador Vertical */}
+              <div className="h-6 w-[1px] bg-white/20 shrink-0" />
+
+              {/* Ícone de Identificação Circular com Brilho Ciano */}
+              <div className="w-8 h-8 rounded-full bg-blue-600 border border-cyan-300 flex items-center justify-center text-white shadow-[0_0_12px_rgba(34,211,238,0.7)] shrink-0">
+                <User className="w-4 h-4 text-white stroke-[2.2]" />
+              </div>
+
+              {/* Título e Subtítulo */}
+              <div className="flex flex-col">
+                <h3
+                  id="modal-identificar-vendedor-titulo"
+                  className="text-[14px] sm:text-[15px] font-bold text-white leading-tight"
+                >
+                  Identificação do Vendedor
+                </h3>
+                <p className="text-[10px] sm:text-[11px] text-blue-100/80 leading-tight">
+                  Informe sua matrícula para registrar a pré-venda
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 id="modal-identificar-vendedor-titulo" className="font-black text-sm uppercase tracking-wide">
-                IDENTIFICAÇÃO DO VENDEDOR
-              </h3>
-              <p className="text-[11px] text-blue-100 font-medium">
-                {acao === 'IMPRIMIR'
-                  ? 'Informe sua matrícula para salvar e imprimir a pré-venda'
-                  : 'Informe sua matrícula para registrar a pré-venda no balcão'}
-              </p>
-            </div>
+
+            {/* Botão Circular Translúcido de Fechar */}
+            <button
+              type="button"
+              onClick={aoFechar}
+              disabled={salvando}
+              className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/25 border border-white/20 flex items-center justify-center text-white/90 hover:text-white transition-all cursor-pointer shadow-sm shrink-0 disabled:opacity-40"
+              title="Cancelar (ESC)"
+            >
+              <X className="w-4 h-4 stroke-[2.5]" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={aoFechar}
-            className="p-1 rounded-lg hover:bg-white/10 text-white/80 hover:text-white transition-colors cursor-pointer"
-            title="Cancelar (ESC)"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          {/* Curva decorativa e linha inferior elétrica ciano brilhante */}
+          <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-gradient-to-r from-transparent via-cyan-400 to-transparent shadow-[0_0_10px_#22d3ee] pointer-events-none" />
         </div>
 
-        {/* Corpo do Formulário */}
-        <div className="p-4 space-y-3.5 text-xs">
-          {/* Campo Matrícula */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Matrícula do Vendedor
-            </label>
-            <div className="relative flex items-center">
-              <Hash className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
+        {/* 2. Corpo do Modal */}
+        <div className="px-6 pt-5 pb-5 space-y-4">
+          {/* Seção: Matrícula do Vendedor */}
+          <div className="flex flex-col items-center">
+            {/* Título com Ícone de Crachá/Identificação */}
+            <div className="flex items-center justify-center gap-2 mb-2 text-[#002266]">
+              <Contact className="w-5 h-5 text-[#002266] stroke-[2.2]" />
+              <span className="text-[16px] font-extrabold text-[#002266] tracking-tight">
+                Matrícula do Vendedor
+              </span>
+            </div>
+
+            {/* Campo Compacto Centralizado de Matrícula — Reprodução Fiel da Imagem de Referência */}
+            <div className="flex items-center w-[235px] h-11 bg-white rounded-2xl border-2 border-blue-500 shadow-[0_0_16px_rgba(59,130,246,0.35)] overflow-hidden transition-all focus-within:ring-2 focus-within:ring-cyan-400">
               <input
                 ref={inputMatriculaRef}
                 type="text"
@@ -180,106 +197,153 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
                 value={matricula}
                 onChange={handleMatriculaChange}
                 onKeyDown={handleKeyDown}
-                placeholder="Ex: 01, 02, 03, 04"
+                disabled={salvando}
+                placeholder=""
                 maxLength={8}
-                className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition-all"
+                className="flex-1 h-full pl-5 pr-2 bg-white text-xl font-black text-slate-900 tracking-wider outline-none text-left"
                 autoComplete="off"
                 spellCheck={false}
               />
+              <div className="w-11 h-full bg-[#e8f1fc] border-l border-blue-100 flex items-center justify-center text-blue-500 shrink-0 pointer-events-none">
+                <User className="w-4 h-4 stroke-[2.2]" />
+              </div>
             </div>
-            <p className="text-[10px] text-slate-400 mt-0.5">
-              Aceita somente números (ex: 01, 02, 03, 04).
+
+            {/* Subtítulo auxiliar com orientação */}
+            <p className="text-center text-[11px] text-slate-500 font-medium mt-1.5">
+              Apenas números (ex.: 01, 02, 03, 04).
             </p>
           </div>
 
-          {/* Campo Senha */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              Senha de Atendimento (6 dígitos)
-            </label>
-            <div className="relative flex items-center">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
-              <input
-                ref={inputSenhaRef}
-                type="password"
-                inputMode="numeric"
-                value={senha}
-                onChange={handleSenhaChange}
-                onKeyDown={handleKeyDown}
-                placeholder="••••••"
-                maxLength={6}
-                className="w-full pl-9 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition-all tracking-widest"
-                autoComplete="off"
-              />
-            </div>
-            <p className="text-[10px] text-slate-400 mt-0.5">
-              Senha de demonstração para testes: <strong>123456</strong>
-            </p>
-          </div>
+          {/* Seção: Cartão Verde de Vendedor Identificado */}
+          {resultado?.valido && resultado.vendedor ? (
+            <div className="w-full rounded-2xl border-2 border-[#86efac] bg-gradient-to-b from-[#eefdf5] via-[#e1faeb] to-[#d3f7e1] p-3.5 shadow-[0_4px_16px_rgba(16,185,129,0.12)] animate-in fade-in zoom-in-95 duration-150">
+              {/* Cabeçalho do Cartão Verde */}
+              <div className="flex items-center gap-2 pb-2 mb-2 border-b border-emerald-200/90">
+                <div className="w-4 h-4 rounded-full bg-emerald-600 flex items-center justify-center text-white shrink-0 shadow-xs">
+                  <Check className="w-3 h-3 stroke-[3]" />
+                </div>
+                <span className="text-[12px] font-black tracking-wider text-emerald-800 uppercase">
+                  VENDEDOR IDENTIFICADO
+                </span>
+              </div>
 
-          {/* Feedback: Vendedor Identificado ou Erro */}
-          {resultado && (
-            <div className="pt-1">
-              {resultado.valido && resultado.vendedor ? (
-                <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 text-emerald-950 space-y-1 animate-in fade-in duration-150">
-                  <div className="flex items-center gap-1.5 font-black text-xs text-emerald-800 uppercase tracking-wide">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>VENDEDOR IDENTIFICADO</span>
-                  </div>
-                  <div className="pt-1 border-t border-emerald-200 mt-1">
-                    <div className="text-sm font-black text-slate-900">
-                      {resultado.vendedor.nome}
+              {/* Corpo do Cartão Verde */}
+              <div className="flex items-center gap-3.5">
+                {/* Avatar Ilustrativo com Avental Verde */}
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-b from-[#bcf0d0] to-[#80e2a4] flex items-center justify-center shrink-0 shadow-inner overflow-hidden border border-emerald-300">
+                  <svg viewBox="0 0 48 48" className="w-11 h-11" fill="none">
+                    {/* Cabeça */}
+                    <circle cx="24" cy="14" r="8" fill="#15803d" />
+                    {/* Corpo */}
+                    <path d="M12 40 C12 28 36 28 36 40 Z" fill="#15803d" />
+                    {/* Avental Branco */}
+                    <path d="M18 29 L30 29 L28 40 L20 40 Z" fill="#ffffff" />
+                    {/* Alças do Avental */}
+                    <path
+                      d="M20 29 L21 24 M28 29 L27 24"
+                      stroke="#ffffff"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+
+                {/* Dados do Vendedor */}
+                <div className="flex flex-col min-w-0">
+                  <span className="text-[17px] font-black text-[#0f244a] leading-tight truncate">
+                    {resultado.vendedor.nome}
+                  </span>
+
+                  {/* Badges de Matrícula e Cargo */}
+                  <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                    {/* Badge Matrícula */}
+                    <div className="bg-white/80 border border-emerald-300 rounded-lg px-2 py-0.5 flex items-center gap-1 text-[11px] text-slate-700 shadow-2xs font-medium">
+                      <Contact className="w-3.5 h-3.5 text-emerald-700 stroke-[2.2]" />
+                      <span>
+                        Matrícula:{' '}
+                        <strong className="text-emerald-800 font-extrabold">
+                          {resultado.vendedor.matricula}
+                        </strong>
+                      </span>
                     </div>
-                    <div className="text-[11px] text-emerald-800 flex items-center gap-2 mt-0.5 font-mono">
-                      <span>Matrícula: <strong>{resultado.vendedor.matricula}</strong></span>
-                      <span>•</span>
+
+                    {/* Divisor Vertical */}
+                    <span className="text-emerald-300 font-light select-none">|</span>
+
+                    {/* Badge Cargo */}
+                    <div className="bg-emerald-100/90 border border-emerald-300 rounded-lg px-2 py-0.5 flex items-center gap-1.5 text-[11px] text-emerald-900 font-semibold shadow-2xs">
+                      <Store className="w-3.5 h-3.5 text-emerald-700 stroke-[2.2]" />
                       <span>{resultado.vendedor.cargoNome}</span>
                     </div>
                   </div>
-                  <p className="text-[10px] text-emerald-700 font-semibold pt-1">
-                    Pressione <strong>Enter</strong> novamente para confirmar e emitir a pré-venda.
-                  </p>
                 </div>
-              ) : (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-red-900 flex items-start gap-2.5 animate-in fade-in duration-150">
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <div className="font-bold text-xs text-red-800">
-                      Identificação Recusada
-                    </div>
-                    <div className="text-[11px] text-red-700 leading-tight">
-                      {resultado.mensagemErro}
-                    </div>
-                  </div>
-                </div>
-              )}
+              </div>
+            </div>
+          ) : resultado && !resultado.valido ? (
+            <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-red-900 flex items-center gap-2.5 text-xs animate-in fade-in duration-150">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span className="font-medium">{resultado.mensagemErro}</span>
+            </div>
+          ) : null}
+
+          {/* Banner de erro de salvamento da API, se houver */}
+          {erroSalvamento && (
+            <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-amber-900 flex items-start gap-2 text-xs">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span className="leading-tight">{erroSalvamento}</span>
             </div>
           )}
-        </div>
 
-        {/* Rodapé com Botão Principal */}
-        <div className="bg-slate-50 px-4 py-3 border-t border-slate-200 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={aoFechar}
-            className="px-3 py-2 text-slate-600 hover:text-slate-900 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
-          >
-            Cancelar (ESC)
-          </button>
+          {/* 3. Botões Inferiores com RIGOROSAMENTE a MESMA LARGURA e ALTURA */}
+          <div className="grid grid-cols-2 gap-3.5 w-full pt-1">
+            {/* Botão Esquerdo: Salvar Pré-venda (Verde Vibrante Glossy) */}
+            <button
+              type="button"
+              onClick={handleConfirmar}
+              disabled={salvando || !resultado?.valido}
+              className={`h-[56px] w-full rounded-2xl font-bold flex flex-col items-center justify-center transition-all select-none shadow-[0_6px_20px_rgba(0,180,80,0.42)] ${
+                salvando
+                  ? 'bg-emerald-700 text-white cursor-wait'
+                  : resultado?.valido
+                  ? 'bg-gradient-to-b from-[#00b248] via-[#009b3e] to-[#007a34] text-white hover:brightness-105 active:scale-[0.98] border border-emerald-300/60 cursor-pointer'
+                  : 'bg-emerald-800/40 text-white/50 cursor-not-allowed border border-emerald-700/30'
+              }`}
+            >
+              {salvando ? (
+                <div className="flex items-center gap-2 text-[14px] font-extrabold text-white">
+                  <Loader2 className="w-4 h-4 animate-spin text-white" />
+                  <span>Salvando no banco...</span>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 text-[15px] font-extrabold text-white tracking-tight">
+                    <Check className="w-5 h-5 stroke-[3]" />
+                    <span>Salvar Pré-venda</span>
+                  </div>
+                  <span className="px-2.5 py-[1.5px] bg-[#004e21]/80 text-[10px] font-black rounded-md text-emerald-100 uppercase tracking-wider leading-none mt-0.5 shadow-2xs border border-emerald-400/30">
+                    Enter
+                  </span>
+                </>
+              )}
+            </button>
 
-          <button
-            ref={btnConfirmarRef}
-            type="button"
-            onClick={handleConfirmarFinal}
-            className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer ${
-              etapa === 'CONFIRMACAO' && resultado?.valido
-                ? 'bg-emerald-600 hover:bg-emerald-700 text-white ring-2 ring-emerald-300 active:scale-98'
-                : 'bg-blue-600 hover:bg-blue-700 text-white active:scale-98'
-            }`}
-          >
-            <span>CONFIRMAR E FINALIZAR PRÉ-VENDA</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+            {/* Botão Direito: Cancelar (Branco Gelo Glossy com Ícone X) */}
+            <button
+              type="button"
+              onClick={aoFechar}
+              disabled={salvando}
+              className="h-[56px] w-full rounded-2xl font-bold flex flex-col items-center justify-center transition-all select-none shadow-[0_4px_16px_rgba(0,0,0,0.08)] bg-gradient-to-b from-white via-[#f8fafc] to-[#e2e8f0] text-slate-800 hover:bg-slate-100 active:scale-[0.98] border border-slate-300 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <div className="flex items-center gap-1.5 text-[15px] font-extrabold text-[#0f244a] tracking-tight">
+                <X className="w-5 h-5 stroke-[2.5] text-slate-800" />
+                <span>Cancelar</span>
+              </div>
+              <span className="px-2.5 py-[1.5px] bg-slate-200/90 text-[10px] font-black rounded-md text-slate-700 uppercase tracking-wider leading-none mt-0.5 border border-slate-300 shadow-2xs">
+                ESC
+              </span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

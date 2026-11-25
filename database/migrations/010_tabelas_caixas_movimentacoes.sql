@@ -52,15 +52,15 @@ ALTER TABLE caixas_movimentacoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE caixas_movimentacoes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_caixas_movimentacoes_isolamento ON caixas_movimentacoes;
 CREATE POLICY p_caixas_movimentacoes_isolamento ON caixas_movimentacoes
-  USING (empresa_id = current_empresa_id() AND (current_filial_id() IS NULL OR filial_id = current_filial_id()))
-  WITH CHECK (empresa_id = current_empresa_id());
+  USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+  WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 ALTER TABLE caixas_operadores_sessoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE caixas_operadores_sessoes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_caixas_operadores_isolamento ON caixas_operadores_sessoes;
 CREATE POLICY p_caixas_operadores_isolamento ON caixas_operadores_sessoes
-  USING (empresa_id = current_empresa_id() AND (current_filial_id() IS NULL OR filial_id = current_filial_id()))
-  WITH CHECK (empresa_id = current_empresa_id());
+  USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+  WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 -- 5. Privilégios ao papel da aplicação
 GRANT SELECT, INSERT, UPDATE, DELETE ON caixas_movimentacoes TO farmapro_app;

@@ -315,7 +315,7 @@ describe('FarmaPro — Etapa 04: Validação Real de RLS, Concorrência e Vouche
       const novaVendaId = '11111111-7777-4111-a111-777777777777';
 
       await db.transaction(async (tx) => {
-        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}';`);
+        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}'; SET LOCAL app.current_filial_id = '${filA1}'; SET LOCAL app.current_usuario_id = '${userA}';`);
 
         // 1. Criar nova venda de R$ 80,00
         await tx.query(`
@@ -351,7 +351,7 @@ describe('FarmaPro — Etapa 04: Validação Real de RLS, Concorrência e Vouche
 
       // Conferência de pagamentos
       await db.transaction(async (tx) => {
-        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}';`);
+        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}'; SET LOCAL app.current_filial_id = '${filA1}'; SET LOCAL app.current_usuario_id = '${userA}';`);
         const pags = await tx.query<{ forma_pagamento: string; valor_centavos: string }>(`
           SELECT forma_pagamento, valor_centavos FROM venda_pagamentos WHERE venda_id = '${novaVendaId}' ORDER BY forma_pagamento;
         `);
@@ -369,7 +369,7 @@ describe('FarmaPro — Etapa 04: Validação Real de RLS, Concorrência e Vouche
 
     it('6. Bloqueio de utilização duplicada de voucher já utilizado', async () => {
       await db.transaction(async (tx) => {
-        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}';`);
+        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}'; SET LOCAL app.current_filial_id = '${filA1}'; SET LOCAL app.current_usuario_id = '${userA}';`);
         // Tentativa de selecionar voucher disponível para resgate
         const v = await tx.query<{ status: string }>(`
           SELECT id, status FROM vouchers WHERE id = '${voucherId}' AND status = 'DISPONIVEL';
@@ -478,7 +478,7 @@ describe('FarmaPro — Etapa 04: Validação Real de RLS, Concorrência e Vouche
 
       // Simulação de reserva no PDV
       await db.transaction(async (tx) => {
-        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}';`);
+        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}'; SET LOCAL app.current_filial_id = '${filA1}'; SET LOCAL app.current_usuario_id = '${userA}';`);
 
         // Bloqueio atômico de linha do saldo
         const saldo = await tx.query<{ quantidade_disponivel: string }>(`
@@ -496,7 +496,7 @@ describe('FarmaPro — Etapa 04: Validação Real de RLS, Concorrência e Vouche
 
       // Conferir saldos (quantidade_disponivel é calculada automaticamente como 100 - 2 = 98)
       await db.transaction(async (tx) => {
-        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}';`);
+        await tx.exec(`SET LOCAL ROLE farmapro_app; SET LOCAL app.current_empresa_id = '${empA}'; SET LOCAL app.current_filial_id = '${filA1}'; SET LOCAL app.current_usuario_id = '${userA}';`);
         const saldoAtual = await tx.query<{ quantidade_disponivel: string; quantidade_reservada: string }>(`
           SELECT quantidade_disponivel, quantidade_reservada FROM estoque_saldos WHERE empresa_id = '${empA}' AND produto_id = '${prodId}';
         `);

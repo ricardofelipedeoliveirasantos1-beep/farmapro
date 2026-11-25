@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "migrate": "tsx src/scripts/migrar-banco.ts",
-    "test": "tsx --test test/seguranca-rls-e-concorrencia.test.ts test/autenticacao-e-permissoes.test.ts test/vendas-e-caixa.test.ts test/estoque-lotes-e-inventario.test.ts test/compras-e-fornecedores.test.ts test/recebimento-e-nfe.test.ts test/telas-caixa-e-balcao.test.ts test/autenticacao-operacional-matricula.test.ts",
+    "test": "tsx --test test/auditoria-seguranca-multitenant-completa.test.ts test/seguranca-rls-e-concorrencia.test.ts test/autenticacao-e-permissoes.test.ts test/vendas-e-caixa.test.ts test/estoque-lotes-e-inventario.test.ts test/compras-e-fornecedores.test.ts test/recebimento-e-nfe.test.ts test/telas-caixa-e-balcao.test.ts test/autenticacao-operacional-matricula.test.ts test/auditoria-persistencia-real.test.ts test/teste-protecoes-migrador.test.ts test/auditoria-etapa07-rls-imutabilidade.test.ts test/auditoria-etapa08-autorizacao-credenciais.test.ts test/auditoria-hierarquia-permissoes.test.ts test/auditoria-etapa11-escopo-permissoes-delegadas.test.ts test/teste-backup-e-restauracao.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -17,6 +17,7 @@
     "@node-rs/argon2": "^2.2.2",
     "dotenv": "^18.0.10",
     "fastify": "^5.2.1",
+    "fastify-plugin": "^5.0.1",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1"
   },

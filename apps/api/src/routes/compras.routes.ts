@@ -20,8 +20,6 @@ import {
 } from '../middlewares/auth.middleware.js';
 
 export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
-  const pool = fastify.db.pool;
-
   // ============================================================================
   // 1. ROTAS DE FORNECEDORES
   // ============================================================================
@@ -43,10 +41,12 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
       filialId?: string;
     };
 
-    const fornecedores = await ComprasService.listarFornecedores(pool, tenant, {
-      status: query.status,
-      busca: query.busca,
-      filialId: query.filialId || tenant.filialId,
+    const fornecedores = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await ComprasService.listarFornecedores(client, tenant, {
+        status: query.status,
+        busca: query.busca,
+        filialId: query.filialId || tenant.filialId,
+      });
     });
 
     return reply.send({
@@ -67,7 +67,9 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const tenant = request.tenant!;
     const { id } = request.params as { id: string };
-    const fornecedor = await ComprasService.obterFornecedorPorId(pool, tenant, id);
+    const fornecedor = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await ComprasService.obterFornecedorPorId(client, tenant, id);
+    });
 
     return reply.send({
       sucesso: true,
@@ -87,8 +89,10 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const tenant = request.tenant!;
     const { id } = request.params as { id: string };
-    const pedidos = await ComprasService.listarPedidosCompra(pool, tenant, {
-      fornecedorId: id,
+    const pedidos = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await ComprasService.listarPedidosCompra(client, tenant, {
+        fornecedorId: id,
+      });
     });
 
     return reply.send({
@@ -110,7 +114,9 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const body = request.body as CadastrarFornecedorDTO;
     try {
-      const fornecedor = await ComprasService.cadastrarFornecedor(pool, tenant, body);
+      const fornecedor = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await ComprasService.cadastrarFornecedor(client, tenant, body);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: fornecedor,
@@ -139,12 +145,14 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const body = request.body as AtualizarFornecedorDTO;
     try {
-      const fornecedor = await ComprasService.atualizarFornecedor(
-        pool,
-        tenant,
-        id,
-        body,
-      );
+      const fornecedor = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await ComprasService.atualizarFornecedor(
+          client,
+          tenant,
+          id,
+          body,
+        );
+      });
       return reply.send({
         sucesso: true,
         dados: fornecedor,
@@ -173,12 +181,14 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const body = request.body as DecisaoFornecedorDTO;
     try {
-      const fornecedor = await ComprasService.decidirAprovacaoFornecedor(
-        pool,
-        tenant,
-        id,
-        body,
-      );
+      const fornecedor = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await ComprasService.decidirAprovacaoFornecedor(
+          client,
+          tenant,
+          id,
+          body,
+        );
+      });
       return reply.send({
         sucesso: true,
         dados: fornecedor,
@@ -207,12 +217,14 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const body = request.body as { motivo: string };
     try {
-      const fornecedor = await ComprasService.bloquearFornecedorGlobal(
-        pool,
-        tenant,
-        id,
-        body.motivo,
-      );
+      const fornecedor = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await ComprasService.bloquearFornecedorGlobal(
+          client,
+          tenant,
+          id,
+          body.motivo,
+        );
+      });
       return reply.send({
         sucesso: true,
         dados: fornecedor,
@@ -239,11 +251,13 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const tenant = request.tenant!;
     const { id } = request.params as { id: string };
-    const fornecedor = await ComprasService.desbloquearFornecedorGlobal(
-      pool,
-      tenant,
-      id,
-    );
+    const fornecedor = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await ComprasService.desbloquearFornecedorGlobal(
+        client,
+        tenant,
+        id,
+      );
+    });
     return reply.send({
       sucesso: true,
       dados: fornecedor,
@@ -263,7 +277,9 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const body = request.body as DesativarFornecedorFilialDTO;
     try {
-      await ComprasService.desativarFornecedorFilial(pool, tenant, body);
+      await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        await ComprasService.desativarFornecedorFilial(client, tenant, body);
+      });
       return reply.send({
         sucesso: true,
         mensagem: 'Fornecedor desativado para a filial informada.',
@@ -290,12 +306,14 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const tenant = request.tenant!;
     const { id, filialId } = request.params as { id: string; filialId: string };
-    await ComprasService.reativarFornecedorFilial(
-      pool,
-      tenant,
-      id,
-      filialId,
-    );
+    await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      await ComprasService.reativarFornecedorFilial(
+        client,
+        tenant,
+        id,
+        filialId,
+      );
+    });
     return reply.send({
       sucesso: true,
       mensagem: 'Fornecedor reativado para a filial.',
@@ -322,9 +340,11 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
       status?: StatusSolicitacaoCompra;
     };
 
-    const solicitacoes = await ComprasService.listarSolicitacoesCompra(pool, tenant, {
-      filialId: query.filialId,
-      status: query.status,
+    const solicitacoes = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return ComprasService.listarSolicitacoesCompra(client, tenant, {
+        filialId: query.filialId,
+        status: query.status,
+      });
     });
 
     return reply.send({
@@ -346,11 +366,13 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const { id } = request.params as { id: string };
     try {
-      const solicitacao = await ComprasService.obterSolicitacaoPorId(
-        pool,
-        tenant,
-        id,
-      );
+      const solicitacao = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.obterSolicitacaoPorId(
+          client,
+          tenant,
+          id,
+        );
+      });
       return reply.send({
         sucesso: true,
         dados: solicitacao,
@@ -377,11 +399,13 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const body = request.body as CriarSolicitacaoCompraDTO;
     try {
-      const solicitacao = await ComprasService.criarSolicitacaoCompra(
-        pool,
-        tenant,
-        body,
-      );
+      const solicitacao = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.criarSolicitacaoCompra(
+          client,
+          tenant,
+          body,
+        );
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: solicitacao,
@@ -410,12 +434,14 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const body = request.body as DecisaoSolicitacaoCompraDTO;
     try {
-      const solicitacao = await ComprasService.decidirSolicitacaoCompra(
-        pool,
-        tenant,
-        id,
-        body,
-      );
+      const solicitacao = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.decidirSolicitacaoCompra(
+          client,
+          tenant,
+          id,
+          body,
+        );
+      });
       return reply.send({
         sucesso: true,
         dados: solicitacao,
@@ -451,10 +477,12 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
       filialId?: string;
     };
 
-    const pedidos = await ComprasService.listarPedidosCompra(pool, tenant, {
-      fornecedorId: query.fornecedorId,
-      status: query.status,
-      filialId: query.filialId,
+    const pedidos = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return ComprasService.listarPedidosCompra(client, tenant, {
+        fornecedorId: query.fornecedorId,
+        status: query.status,
+        filialId: query.filialId,
+      });
     });
 
     return reply.send({
@@ -476,7 +504,9 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const { id } = request.params as { id: string };
     try {
-      const pedido = await ComprasService.obterPedidoCompraPorId(pool, tenant, id);
+      const pedido = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.obterPedidoCompraPorId(client, tenant, id);
+      });
       return reply.send({
         sucesso: true,
         dados: pedido,
@@ -503,7 +533,9 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const body = request.body as CriarPedidoCompraDTO;
     try {
-      const pedido = await ComprasService.criarPedidoCompra(pool, tenant, body);
+      const pedido = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.criarPedidoCompra(client, tenant, body);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: pedido,
@@ -531,11 +563,13 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const tenant = request.tenant!;
     const body = request.body as ConsolidarSolicitacoesDTO;
     try {
-      const pedido = await ComprasService.consolidarSolicitacoesEmPedido(
-        pool,
-        tenant,
-        body,
-      );
+      const pedido = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.consolidarSolicitacoesEmPedido(
+          client,
+          tenant,
+          body,
+        );
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: pedido,
@@ -570,12 +604,14 @@ export async function rotasCompras(fastify: FastifyInstance): Promise<void> {
     const { id } = request.params as { id: string };
     const body = request.body as AlterarStatusPedidoDTO;
     try {
-      const pedido = await ComprasService.alterarStatusPedido(
-        pool,
-        tenant,
-        id,
-        body,
-      );
+      const pedido = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return ComprasService.alterarStatusPedido(
+          client,
+          tenant,
+          id,
+          body,
+        );
+      });
       return reply.send({
         sucesso: true,
         dados: pedido,

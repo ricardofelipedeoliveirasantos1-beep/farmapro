@@ -5,6 +5,7 @@ export type DiscountMode = 'PCT' | 'VAL';
 
 export interface CartItemBalcao {
   numeroSequencial?: number;
+  produtoId?: string;
   medication: MedicamentoDemonstrativo;
   quantity: number;
   unitPrice: number;

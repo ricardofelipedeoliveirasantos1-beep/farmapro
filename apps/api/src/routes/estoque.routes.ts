@@ -13,8 +13,6 @@ import {
 } from '../middlewares/auth.middleware.js';
 
 export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
-  const pool = fastify.db.pool;
-
   /**
    * GET /api/estoque/painel
    * Indicadores consolidados do estoque da filial.
@@ -34,11 +32,13 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
       });
     }
 
-    const resumo = await EstoqueService.obterResumoPainel(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-    );
+    const resumo = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await EstoqueService.obterResumoPainel(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+      );
+    });
 
     return reply.send({
       sucesso: true,
@@ -71,16 +71,18 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
       limite?: string;
     };
 
-    const produtos = await EstoqueService.listarProdutosEstoque(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      {
-        termoBusca: query.termoBusca,
-        categoriaId: query.categoriaId,
-        limite: query.limite ? Number(query.limite) : 100,
-      },
-    );
+    const produtos = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await EstoqueService.listarProdutosEstoque(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        {
+          termoBusca: query.termoBusca,
+          categoriaId: query.categoriaId,
+          limite: query.limite ? Number(query.limite) : 100,
+        },
+      );
+    });
 
     return reply.send({
       sucesso: true,
@@ -109,12 +111,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
 
     const { produtoId } = request.query as { produtoId?: string };
 
-    const lotes = await EstoqueService.listarLotesProduto(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      produtoId,
-    );
+    const lotes = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await EstoqueService.listarLotesProduto(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        produtoId,
+      );
+    });
 
     return reply.send({
       sucesso: true,
@@ -137,12 +141,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     const body = request.body as EntradaMercadoriaDTO;
 
     try {
-      const resultado = await EstoqueService.registrarEntradaMercadoria(
-        pool,
-        body,
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.registrarEntradaMercadoria(
+          client,
+          body,
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.status(201).send({
         sucesso: true,
@@ -174,12 +180,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     const body = request.body as SaidaMercadoriaDTO;
 
     try {
-      const resultado = await EstoqueService.registrarSaidaMercadoria(
-        pool,
-        body,
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.registrarSaidaMercadoria(
+          client,
+          body,
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -211,12 +219,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     const body = request.body as AjusteEstoqueDTO;
 
     try {
-      const resultado = await EstoqueService.ajustarEstoque(
-        pool,
-        body,
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.ajustarEstoque(
+          client,
+          body,
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -252,17 +262,19 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     };
 
     try {
-      const resultado = await EstoqueService.alterarStatusProduto(
-        pool,
-        {
-          produtoId,
-          novoStatus,
-          motivo,
-          filialId: tenant.filialId,
-        },
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.alterarStatusProduto(
+          client,
+          {
+            produtoId,
+            novoStatus,
+            motivo,
+            filialId: tenant.filialId,
+          },
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -294,12 +306,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     const body = request.body as CadastrarLoteDTO;
 
     try {
-      const resultado = await EstoqueService.cadastrarLote(
-        pool,
-        body,
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.cadastrarLote(
+          client,
+          body,
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.status(201).send({
         sucesso: true,
@@ -332,16 +346,18 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     const { novoStatus, motivo } = request.body as AlterarStatusLoteDTO;
 
     try {
-      const resultado = await EstoqueService.alterarStatusLote(
-        pool,
-        {
-          loteId,
-          novoStatus,
-          motivo,
-        },
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.alterarStatusLote(
+          client,
+          {
+            loteId,
+            novoStatus,
+            motivo,
+          },
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -379,12 +395,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
 
     const { status } = request.query as { status?: string };
 
-    const inventarios = await EstoqueService.listarInventarios(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      status,
-    );
+    const inventarios = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await EstoqueService.listarInventarios(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        status,
+      );
+    });
 
     return reply.send({
       sucesso: true,
@@ -422,18 +440,20 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
         });
       }
 
-      const inv = await EstoqueService.criarInventario(
-        pool,
-        {
-          filialId,
-          descricao: body.descricao,
-          tipoInventario: body.tipoInventario,
-          categoriaId: body.categoriaId,
-          produtosIds: body.produtosIds,
-        },
-        tenant,
-        usuarioId,
-      );
+      const inv = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.criarInventario(
+          client,
+          {
+            filialId,
+            descricao: body.descricao,
+            tipoInventario: body.tipoInventario,
+            categoriaId: body.categoriaId,
+            produtosIds: body.produtosIds,
+          },
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.status(201).send({
         sucesso: true,
@@ -471,12 +491,14 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
 
     const { inventarioId } = request.params as { inventarioId: string };
 
-    const inv = await EstoqueService.obterDetalhesInventario(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      inventarioId,
-    );
+    const inv = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await EstoqueService.obterDetalhesInventario(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        inventarioId,
+      );
+    });
 
     if (!inv) {
       return reply.status(404).send({
@@ -510,15 +532,17 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     };
 
     try {
-      const resultado = await EstoqueService.registrarContagemInventario(
-        pool,
-        {
-          inventarioId,
-          contagens,
-        },
-        tenant,
-        usuarioId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.registrarContagemInventario(
+          client,
+          {
+            inventarioId,
+            contagens,
+          },
+          tenant,
+          usuarioId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -551,15 +575,17 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
     const { justificativaGeral } = request.body as { justificativaGeral: string };
 
     try {
-      const resultado = await EstoqueService.aprovarInventario(
-        pool,
-        {
-          inventarioId,
-          justificativaGeral,
-        },
-        tenant,
-        autorizadorId,
-      );
+      const resultado = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await EstoqueService.aprovarInventario(
+          client,
+          {
+            inventarioId,
+            justificativaGeral,
+          },
+          tenant,
+          autorizadorId,
+        );
+      });
 
       return reply.send({
         sucesso: true,
@@ -603,18 +629,20 @@ export async function rotasEstoque(fastify: FastifyInstance): Promise<void> {
       limite?: string;
     };
 
-    const movs = await EstoqueService.listarMovimentacoes(
-      pool,
-      tenant.empresaId,
-      tenant.filialId,
-      {
-        produtoId: query.produtoId,
-        tipoMovimentacao: query.tipoMovimentacao,
-        dataInicio: query.dataInicio,
-        dataFim: query.dataFim,
-        limite: query.limite ? Number(query.limite) : 100,
-      },
-    );
+    const movs = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await EstoqueService.listarMovimentacoes(
+        client,
+        tenant.empresaId,
+        tenant.filialId!,
+        {
+          produtoId: query.produtoId,
+          tipoMovimentacao: query.tipoMovimentacao,
+          dataInicio: query.dataInicio,
+          dataFim: query.dataFim,
+          limite: query.limite ? Number(query.limite) : 100,
+        },
+      );
+    });
 
     return reply.send({
       sucesso: true,

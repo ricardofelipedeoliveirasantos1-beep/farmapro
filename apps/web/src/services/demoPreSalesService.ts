@@ -1,43 +1,25 @@
 import { PreVendaDemo, CartItemBalcao, CartTotals, CustomerInfo } from '../types/balcao.js';
 import { MEDICAMENTOS_DEMONSTRATIVOS } from './demoCatalogData.js';
 
+/**
+ * AVISO ARQUITETURAL DE CONFORMIDADE (ETAPA 10):
+ * DemoPreSalesStore é um stub estático utilizado exclusivamente por testes unitários
+ * de cálculo visual e renderização local.
+ *
+ * A aplicação em execução NUNCA utiliza localStorage como fonte de verdade para dados
+ * estruturais ou financeiros. A persistência real do FarmaPro é operada 100% via
+ * PreVendasApiService com gravação transacional no banco PostgreSQL da API.
+ */
 class DemoPreSalesStore {
   private preVendas: PreVendaDemo[] = [];
   private counter = 157;
-  private readonly STORAGE_KEY = 'farmapro_prevendas_store_v1';
 
   constructor() {
-    if (!this.loadLocal()) {
-      this.seedInitialPreVendas();
-    }
-  }
-
-  private loadLocal(): boolean {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        const raw = window.localStorage.getItem(this.STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            this.preVendas = parsed;
-            return true;
-          }
-        }
-      } catch {
-        // Fallback seguro para seed inicial
-      }
-    }
-    return false;
+    this.seedInitialPreVendas();
   }
 
   private persistLocal(): void {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.preVendas));
-      } catch {
-        // Ignora erro de cota ou modo anônimo
-      }
-    }
+    // Proibido utilizar localStorage como fonte de verdade para dados comerciais/financeiros.
   }
 
   private seedInitialPreVendas() {
@@ -522,13 +504,6 @@ class DemoPreSalesStore {
 
   resetStore() {
     this.counter = 157;
-    if (typeof window !== 'undefined' && window.localStorage) {
-      try {
-        window.localStorage.removeItem(this.STORAGE_KEY);
-      } catch {
-        // Ignora
-      }
-    }
     this.seedInitialPreVendas();
   }
 }

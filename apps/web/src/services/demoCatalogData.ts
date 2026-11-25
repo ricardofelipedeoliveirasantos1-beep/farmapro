@@ -1,5 +1,7 @@
 export interface MedicamentoDemonstrativo {
   id: number;
+  /** UUID do produto na base oficial (quando resolvido pela API). */
+  produtoId?: string;
   codigoInterno: string;
   ean: string;
   tipo: 'R' | 'S' | 'G';

@@ -95,15 +95,15 @@ ALTER TABLE inventarios ENABLE ROW LEVEL SECURITY;
 ALTER TABLE inventarios FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_inventarios_isolamento ON inventarios;
 CREATE POLICY p_inventarios_isolamento ON inventarios
-  USING (empresa_id = current_empresa_id() AND (current_filial_id() IS NULL OR filial_id = current_filial_id()))
-  WITH CHECK (empresa_id = current_empresa_id());
+  USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+  WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 ALTER TABLE inventario_itens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE inventario_itens FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_inventario_itens_isolamento ON inventario_itens;
 CREATE POLICY p_inventario_itens_isolamento ON inventario_itens
-  USING (empresa_id = current_empresa_id() AND (current_filial_id() IS NULL OR filial_id = current_filial_id()))
-  WITH CHECK (empresa_id = current_empresa_id());
+  USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+  WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 -- 5. Concessão de Privilégios ao papel da aplicação
 GRANT SELECT, INSERT, UPDATE, DELETE ON inventarios TO farmapro_app;

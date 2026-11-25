@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { VendedoresService, COLABORADORES_CADASTRADOS } from '../src/services/vendedoresService.js';
 import { DemoPreSalesService } from '../src/services/demoPreSalesService.js';
 import { MEDICAMENTOS_DEMONSTRATIVOS } from '../src/services/demoCatalogData.js';
+import { diagnosticarErroHttp } from '../src/services/preVendasApiService.js';
 
 describe('FarmaPro Balcão — Testes de Regra de Sessão e Identificação Individual do Vendedor', () => {
   // Teste 1: Primeiro acesso sem sessão exige login
@@ -141,5 +142,42 @@ describe('FarmaPro Balcão — Testes de Regra de Sessão e Identificação Indi
     // A pré-venda anterior continua intacta
     const pvAnteriorAindaIntacta = DemoPreSalesService.getPreVendas().find(p => p.id === pvCriada.id)!;
     assert.strictEqual(pvAnteriorAindaIntacta.vendedorMatricula, 'CX-001');
+  });
+
+  // Teste 9: Matrículas compactas 01 a 04 identificam os atendentes oficiais com máxima fidelidade
+  it('9. Matrículas compactas 01, 02, 03 e 04 identificam os atendentes cadastrados', () => {
+    const res01 = VendedoresService.consultarVendedor('01');
+    assert.strictEqual(res01.valido, true);
+    assert.strictEqual(res01.vendedor?.nome, 'Carlos Silva');
+    assert.strictEqual(res01.vendedor?.matricula, '01');
+    assert.strictEqual(res01.vendedor?.cargoNome, 'Atendente de Balcão');
+
+    const res02 = VendedoresService.consultarVendedor('02');
+    assert.strictEqual(res02.valido, true);
+    assert.strictEqual(res02.vendedor?.nome, 'Mariana Lopes');
+    assert.strictEqual(res02.vendedor?.matricula, '02');
+
+    const res03 = VendedoresService.consultarVendedor('03');
+    assert.strictEqual(res03.valido, true);
+    assert.strictEqual(res03.vendedor?.nome, 'Roberto Santos');
+    assert.strictEqual(res03.vendedor?.matricula, '03');
+
+    const res04 = VendedoresService.consultarVendedor('04');
+    assert.strictEqual(res04.valido, true);
+    assert.strictEqual(res04.vendedor?.nome, 'Juliana Costa');
+    assert.strictEqual(res04.vendedor?.matricula, '04');
+  });
+
+  // Teste 10: Diagnóstico de erro 401 higienizado sem pontos duplicados nem repetições
+  it('10. Diagnóstico de status 401 deve ser limpo, sem pontuação duplicada', () => {
+    const fakeResp = { status: 401 } as any;
+    const diag = diagnosticarErroHttp(
+      fakeResp,
+      { erro: 'Token de acesso inválido ou expirado. Faça login novamente.' },
+      '/api/pre-vendas',
+    );
+    assert.strictEqual(diag.codigo, 'SESSAO_NAO_AUTENTICADA');
+    assert.ok(!diag.mensagem.includes('..'), 'Não deve conter ponto duplo (..)');
+    assert.ok(diag.mensagem.includes('Sessão não autenticada ou token inválido (HTTP 401)'));
   });
 });

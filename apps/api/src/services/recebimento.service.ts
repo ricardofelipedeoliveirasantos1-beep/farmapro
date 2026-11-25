@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { executarTransacaoTenant as executarTransacaoCanonica } from '../db/pool.js';
 import {
   ContextoTenant,
   NfeRecebida,
@@ -214,23 +215,26 @@ export class RecebimentoService {
   constructor(private pool: pg.Pool) {}
 
   /**
-   * Helper para executar queries garantindo contexto de tenant RLS
+   * Helper transacional que delega estritamente ao helper canônico centralizado executarTransacaoTenant.
+   */
+  private async executarTransacaoTenant<T>(
+    tenant: ContextoTenant,
+    operacao: (client: pg.PoolClient) => Promise<T>,
+  ): Promise<T> {
+    return executarTransacaoCanonica(tenant, operacao, this.pool);
+  }
+
+  /**
+   * Helper para executar queries individuais garantindo contexto de tenant RLS
    */
   private async queryComTenant<T extends pg.QueryResultRow>(
     tenant: ContextoTenant,
     sql: string,
     params: unknown[] = []
   ): Promise<pg.QueryResult<T>> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("SELECT set_config('app.current_empresa_id', $1, false)", [tenant.empresaId]);
-      if (tenant.filialId) {
-        await client.query("SELECT set_config('app.current_filial_id', $1, false)", [tenant.filialId]);
-      }
-      return await client.query<T>(sql, params);
-    } finally {
-      client.release();
-    }
+    return this.executarTransacaoTenant(tenant, async (client) => {
+      return client.query<T>(sql, params);
+    });
   }
 
   // ============================================================================
@@ -814,14 +818,7 @@ export class RecebimentoService {
     tenant: ContextoTenant,
     dto: ConfirmarRecebimentoDTO
   ): Promise<RecebimentoMercadoria> {
-    const client = await this.pool.connect();
-
-    try {
-      await client.query('BEGIN');
-      await client.query("SELECT set_config('app.current_empresa_id', $1, false)", [tenant.empresaId]);
-      if (tenant.filialId) {
-        await client.query("SELECT set_config('app.current_filial_id', $1, false)", [tenant.filialId]);
-      }
+    await this.executarTransacaoTenant(tenant, async (client) => {
 
       // 1. Carrega e trava o registro do recebimento
       const resRec = await client.query(
@@ -836,10 +833,9 @@ export class RecebimentoService {
 
       const rec = resRec.rows[0] as any;
 
-      // Idempotência: se já foi concluído, faz rollback e retorna
+      // Idempotência: se já foi concluído, retorna
       if (rec.status === 'CONCLUIDO') {
-        await client.query('ROLLBACK');
-        return (await this.obterRecebimentoPorId(tenant, dto.recebimentoId))!;
+        return;
       }
 
       if (rec.status !== 'APROVADO') {
@@ -866,6 +862,9 @@ export class RecebimentoService {
         }
 
         const filialDestino = item.filial_destino_id || rec.filial_id;
+        if (filialDestino) {
+          await client.query("SELECT set_config('app.current_filial_id', $1, true)", [filialDestino]);
+        }
         const qtdLiberada = Number(item.quantidade_liberada_venda || 0);
         const qtdFisica = Number(item.quantidade_recebida_fisica || 0);
         const valorUnitario = Number(item.valor_unitario_reconhecido_centavos || item.valor_unitario_pedido_centavos || item.valor_unitario_nfe_centavos || 0);
@@ -1001,6 +1000,10 @@ export class RecebimentoService {
         }
       }
 
+      if (rec.filial_id) {
+        await client.query("SELECT set_config('app.current_filial_id', $1, true)", [rec.filial_id]);
+      }
+
       // 4. Integração com o Pedido de Compra (Atualização de Status)
       if (rec.pedido_compra_id) {
         // Verifica se ainda restam itens pendentes de entrega
@@ -1058,14 +1061,7 @@ export class RecebimentoService {
          WHERE id = $3`,
         [tenant.usuarioId, totalValorReconhecidoCentavos, dto.recebimentoId]
       );
-
-      await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally {
-      client.release();
-    }
+    });
 
     return (await this.obterRecebimentoPorId(tenant, dto.recebimentoId))!;
   }

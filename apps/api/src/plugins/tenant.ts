@@ -1,4 +1,5 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import fp from 'fastify-plugin';
 import { JwtService, PayloadAccessToken } from '../services/jwt.service.js';
 import { ContextoTenant } from '@farmapro/shared';
 
@@ -14,7 +15,7 @@ declare module 'fastify' {
  * Garante que a identidade e o tenant sejam derivados exclusivamente do Token JWT validado.
  * NUNCA confia em cabeçalhos arbitrários (ex: x-empresa-id) enviados livremente pelo frontend.
  */
-export async function pluginContextoTenant(fastify: FastifyInstance): Promise<void> {
+async function pluginContextoTenantCallback(fastify: FastifyInstance): Promise<void> {
   fastify.decorateRequest('tenant', undefined);
   fastify.decorateRequest('usuario', undefined);
 
@@ -42,3 +43,7 @@ export async function pluginContextoTenant(fastify: FastifyInstance): Promise<vo
     }
   });
 }
+
+export const pluginContextoTenant = fp(pluginContextoTenantCallback, {
+  name: 'plugin-contexto-tenant',
+});

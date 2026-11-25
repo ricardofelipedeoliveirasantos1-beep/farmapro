@@ -7,16 +7,16 @@ import {
 } from '../middlewares/auth.middleware.js';
 
 export async function rotasCargos(fastify: FastifyInstance): Promise<void> {
-  const pool = fastify.db.pool;
-
   /**
    * GET /api/cargos/permissoes-catalogo
    * Catálogo de todas as permissões atômicas disponíveis.
    */
   fastify.get('/api/cargos/permissoes-catalogo', {
     preHandler: [exigirTenantAutenticado],
-  }, async (_request: FastifyRequest, reply: FastifyReply) => {
-    const catalogo = await CargosService.listarCatalogoPermissoes(pool);
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
+    const catalogo = await fastify.db.executarTransacaoTenant(request.tenant!, async (client) => {
+      return await CargosService.listarCatalogoPermissoes(client);
+    });
     return reply.send({
       sucesso: true,
       dados: catalogo,
@@ -30,8 +30,10 @@ export async function rotasCargos(fastify: FastifyInstance): Promise<void> {
   fastify.get('/api/cargos', {
     preHandler: [exigirTenantAutenticado],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
-    const cargos = await CargosService.listarCargos(pool, empresaId);
+    const tenant = request.tenant!;
+    const cargos = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+      return await CargosService.listarCargos(client, tenant.empresaId);
+    });
 
     return reply.send({
       sucesso: true,
@@ -50,7 +52,7 @@ export async function rotasCargos(fastify: FastifyInstance): Promise<void> {
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
+    const tenant = request.tenant!;
     const body = request.body as CriarCargoInput;
 
     if (!body.nome || !body.nivelAcesso) {
@@ -62,7 +64,9 @@ export async function rotasCargos(fastify: FastifyInstance): Promise<void> {
     }
 
     try {
-      const novoCargo = await CargosService.criarCargo(pool, empresaId, body);
+      const novoCargo = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        return await CargosService.criarCargo(client, tenant.empresaId, body);
+      });
       return reply.status(201).send({
         sucesso: true,
         dados: novoCargo,
@@ -89,12 +93,14 @@ export async function rotasCargos(fastify: FastifyInstance): Promise<void> {
       bloquearOrigemPinParaOperacaoSensivel,
     ],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const empresaId = request.tenant!.empresaId;
+    const tenant = request.tenant!;
     const { id: cargoId } = request.params as { id: string };
     const body = request.body as Partial<CriarCargoInput>;
 
     try {
-      await CargosService.atualizarCargo(pool, empresaId, cargoId, body);
+      await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+        await CargosService.atualizarCargo(client, tenant.empresaId, cargoId, body);
+      });
       return reply.send({
         sucesso: true,
         mensagem: 'Cargo e permissões atualizados com sucesso.',

@@ -181,54 +181,61 @@ CREATE INDEX IF NOT EXISTS idx_pedidos_compra_historico_pedido ON pedidos_compra
 
 -- 8. ROW-LEVEL SECURITY (RLS) PARA AS NOVAS TABELAS
 ALTER TABLE fornecedores ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fornecedores FORCE ROW LEVEL SECURITY;
 ALTER TABLE fornecedores_filiais_desativados ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fornecedores_filiais_desativados FORCE ROW LEVEL SECURITY;
 ALTER TABLE solicitacoes_compra ENABLE ROW LEVEL SECURITY;
+ALTER TABLE solicitacoes_compra FORCE ROW LEVEL SECURITY;
 ALTER TABLE solicitacao_compra_itens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE solicitacao_compra_itens FORCE ROW LEVEL SECURITY;
 ALTER TABLE pedidos_compra ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pedidos_compra FORCE ROW LEVEL SECURITY;
 ALTER TABLE pedidos_compra_itens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pedidos_compra_itens FORCE ROW LEVEL SECURITY;
 ALTER TABLE pedidos_compra_historico ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pedidos_compra_historico FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS p_fornecedores_isolamento ON fornecedores;
 CREATE POLICY p_fornecedores_isolamento ON fornecedores
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 DROP POLICY IF EXISTS p_fornecedores_filiais_desativados_isolamento ON fornecedores_filiais_desativados;
 CREATE POLICY p_fornecedores_filiais_desativados_isolamento ON fornecedores_filiais_desativados
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+    WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 DROP POLICY IF EXISTS p_solicitacoes_compra_isolamento ON solicitacoes_compra;
 CREATE POLICY p_solicitacoes_compra_isolamento ON solicitacoes_compra
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+    WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 DROP POLICY IF EXISTS p_solicitacao_compra_itens_isolamento ON solicitacao_compra_itens;
 CREATE POLICY p_solicitacao_compra_itens_isolamento ON solicitacao_compra_itens
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 DROP POLICY IF EXISTS p_pedidos_compra_isolamento ON pedidos_compra;
 CREATE POLICY p_pedidos_compra_isolamento ON pedidos_compra
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 DROP POLICY IF EXISTS p_pedidos_compra_itens_isolamento ON pedidos_compra_itens;
 CREATE POLICY p_pedidos_compra_itens_isolamento ON pedidos_compra_itens
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 DROP POLICY IF EXISTS p_pedidos_compra_historico_isolamento ON pedidos_compra_historico;
 CREATE POLICY p_pedidos_compra_historico_isolamento ON pedidos_compra_historico
     FOR ALL TO farmapro_app
-    USING (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID)
-    WITH CHECK (empresa_id = NULLIF(current_setting('app.current_empresa_id', true), '')::UUID);
+    USING (empresa_id = current_empresa_id())
+    WITH CHECK (empresa_id = current_empresa_id());
 
 -- Conceder permissões para o papel farmapro_app
 GRANT SELECT, INSERT, UPDATE, DELETE ON fornecedores TO farmapro_app;
@@ -237,4 +244,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON solicitacoes_compra TO farmapro_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON solicitacao_compra_itens TO farmapro_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON pedidos_compra TO farmapro_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON pedidos_compra_itens TO farmapro_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON pedidos_compra_historico TO farmapro_app;
+GRANT SELECT, INSERT ON pedidos_compra_historico TO farmapro_app;
+
+-- Imutabilidade do histórico de pedidos de compra
+DROP TRIGGER IF EXISTS trg_bloquear_mutacao_pedidos_compra_historico ON pedidos_compra_historico;
+CREATE TRIGGER trg_bloquear_mutacao_pedidos_compra_historico
+  BEFORE UPDATE OR DELETE ON pedidos_compra_historico
+  FOR EACH ROW EXECUTE FUNCTION impedir_alteracao_registro_imutavel();

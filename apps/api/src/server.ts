@@ -46,15 +46,15 @@ async function iniciarServidor() {
     await fastify.register(rotasRecebimento);
     await fastify.register(rotasPreVenda);
 
-    // Rota de Verificação de Saúde (Health Check)
-    fastify.get('/api/health', async () => {
+    // Rota de Verificação de Saúde (Health Check) disponível em /api/health e /health
+    const handlerSaude = async () => {
       const saudeBanco = await fastify.db.verificarSaude();
 
       return {
         status: saudeBanco.conectado ? 'OK' : 'DEGRADADO',
         sistema: 'FarmaPro API',
-        versao: '0.1.0-etapa09',
-        etapa: '09 — Recebimento de Mercadorias e Importação de XML de NF-e',
+        versao: '0.1.0-etapa12',
+        etapa: '12 — Diagnóstico e Correção da API de Pré-Vendas',
         dataHora: new Date().toISOString(),
         multiempresa: 'Habilitado (Isolamento RLS e JWT Seguro)',
         banco: {
@@ -63,7 +63,10 @@ async function iniciarServidor() {
           detalhe: saudeBanco.conectado ? 'Disponível' : saudeBanco.mensagem,
         },
       };
-    });
+    };
+
+    fastify.get('/api/health', handlerSaude);
+    fastify.get('/health', handlerSaude);
 
     await fastify.listen({ port: porta, host });
     fastify.log.info(`Servidor FarmaPro API ativo em http://${host}:${porta}`);

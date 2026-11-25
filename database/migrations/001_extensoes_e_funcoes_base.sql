@@ -22,6 +22,7 @@ END $$;
 
 -- ------------------------------------------------------------------------------
 -- Funções utilitárias para extração do contexto da sessão de Tenant (RLS)
+-- Com search_path fixo (pg_catalog, public) para prevenção de CWE-426
 -- ------------------------------------------------------------------------------
 
 -- Retorna o UUID da Empresa corrente da sessão
@@ -33,7 +34,7 @@ EXCEPTION
   WHEN OTHERS THEN
     RETURN NULL;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public;
 
 -- Retorna o UUID da Filial corrente da sessão
 CREATE OR REPLACE FUNCTION current_filial_id()
@@ -44,7 +45,7 @@ EXCEPTION
   WHEN OTHERS THEN
     RETURN NULL;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public;
 
 -- Retorna o UUID do Usuário operador corrente da sessão
 CREATE OR REPLACE FUNCTION current_usuario_id()
@@ -55,7 +56,17 @@ EXCEPTION
   WHEN OTHERS THEN
     RETURN NULL;
 END;
-$$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
+$$ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public;
+
+-- Revogação estrita de privilégios de execução de PUBLIC
+REVOKE ALL ON FUNCTION current_empresa_id() FROM PUBLIC;
+REVOKE ALL ON FUNCTION current_filial_id() FROM PUBLIC;
+REVOKE ALL ON FUNCTION current_usuario_id() FROM PUBLIC;
+
+-- Concessão explícita ao criador/administrador (CURRENT_USER)
+GRANT EXECUTE ON FUNCTION current_empresa_id() TO CURRENT_USER;
+GRANT EXECUTE ON FUNCTION current_filial_id() TO CURRENT_USER;
+GRANT EXECUTE ON FUNCTION current_usuario_id() TO CURRENT_USER;
 
 -- ------------------------------------------------------------------------------
 -- Gatilho automático para atualização do campo atualizado_em
@@ -66,4 +77,4 @@ BEGIN
   NEW.atualizado_em = NOW();
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SET search_path = pg_catalog, public;

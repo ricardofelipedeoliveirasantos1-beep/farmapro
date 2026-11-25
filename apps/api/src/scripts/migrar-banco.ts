@@ -7,6 +7,64 @@ import { obterConfiguracaoBanco } from '../config/database.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+export const SUPABASE_PROJECT_REF_ESPERADO = 'dbypiyhrvevurlbuseut';
+
+/**
+ * Sanitiza e mascara credenciais (senhas e tokens) de uma string de conexão PostgreSQL.
+ * NUNCA expõe a senha real em logs, terminais ou relatórios.
+ */
+export function mascararUrlConexao(url?: string): string {
+  if (!url) return '[NENHUMA URL INFORMADA]';
+  try {
+    const parsed = new URL(url);
+    if (parsed.password) {
+      parsed.password = '********';
+    }
+    return parsed.toString();
+  } catch {
+    // Se não for uma URL padrão (ex: fallback com formato irregular), mascara por regex
+    return url.replace(/(:)([^/@:]+)(@)/, '$1********$3');
+  }
+}
+
+/**
+ * Valida se a connection string informada pertence com segurança ao projeto Supabase oficial.
+ * Impede execução acidental em localhost ou em instâncias/projetos incorretos.
+ */
+export function validarDestinoMigracao(
+  connectionString?: string,
+  permitirCustomizado: boolean = false,
+): { valido: boolean; motivo?: string; projetoIdentificado?: string } {
+  if (!connectionString || !connectionString.trim()) {
+    return {
+      valido: false,
+      motivo: 'A variável DATABASE_URL está ausente. Migrações exigem uma conexão explícita e não utilizam fallback localhost.',
+    };
+  }
+
+  const urlLimpa = connectionString.trim();
+
+  // Verifica se a URL contém a referência oficial do projeto Supabase
+  if (urlLimpa.includes(SUPABASE_PROJECT_REF_ESPERADO)) {
+    return {
+      valido: true,
+      projetoIdentificado: SUPABASE_PROJECT_REF_ESPERADO,
+    };
+  }
+
+  if (permitirCustomizado) {
+    return {
+      valido: true,
+      projetoIdentificado: 'CUSTOMIZADO_AUTORIZADO',
+    };
+  }
+
+  return {
+    valido: false,
+    motivo: `Destino não autorizado. A URL informada (${mascararUrlConexao(urlLimpa)}) não corresponde ao projeto Supabase oficial (${SUPABASE_PROJECT_REF_ESPERADO}).`,
+  };
+}
+
 export async function executarMigracoes(poolOverride?: pg.Pool): Promise<{
   sucesso: boolean;
   banco: string;
@@ -16,6 +74,24 @@ export async function executarMigracoes(poolOverride?: pg.Pool): Promise<{
   erro?: string;
 }> {
   const config = obterConfiguracaoBanco();
+
+  // 1. Verificação de Segurança (Apenas quando não for teste com poolOverride)
+  if (!poolOverride) {
+    const permitirCustomizado = process.env.FARMAPRO_ALLOW_CUSTOM_DB === 'true';
+    const validacao = validarDestinoMigracao(config.connectionString, permitirCustomizado);
+
+    if (!validacao.valido) {
+      const msgErro = `[FARMPRO MIGRAÇÕES - BLOQUEIO DE SEGURANÇA]: ${validacao.motivo}`;
+      console.error(`\n❌ ${msgErro}\n`);
+      throw new Error(msgErro);
+    }
+
+    console.log(`\n[FARMPRO MIGRAÇÕES] ========================================================`);
+    console.log(`[FARMPRO MIGRAÇÕES] DESTINO VALIDADO: ${mascararUrlConexao(config.connectionString)}`);
+    console.log(`[FARMPRO MIGRAÇÕES] PROJETO SUPABASE: ${validacao.projetoIdentificado}`);
+    console.log(`[FARMPRO MIGRAÇÕES] ========================================================\n`);
+  }
+
   const pool = poolOverride || new pg.Pool({
     connectionString: config.connectionString,
     host: config.connectionString ? undefined : config.host,
@@ -34,7 +110,7 @@ export async function executarMigracoes(poolOverride?: pg.Pool): Promise<{
   const jaExistentes: string[] = [];
 
   try {
-    // 1. Identificar versão do banco de dados
+    // 2. Identificar versão do banco de dados conectado
     const infoRes = await client.query(`
       SELECT 
         version() AS versao_pg,
@@ -42,10 +118,10 @@ export async function executarMigracoes(poolOverride?: pg.Pool): Promise<{
         current_user AS usuario
     `);
     const info = infoRes.rows[0];
-    console.log(`[FARMPRO MIGRAÇÕES] Conectado ao banco: ${info.banco} como ${info.usuario}`);
-    console.log(`[FARMPRO MIGRAÇÕES] Versão: ${info.versao_pg.split(',')[0]}`);
+    console.log(`[FARMPRO MIGRAÇÕES] Conectado ao banco: ${info.banco} como usuário: ${info.usuario}`);
+    console.log(`[FARMPRO MIGRAÇÕES] Motor: ${info.versao_pg.split(',')[0]}`);
 
-    // 2. Criar tabela de controle de migrações
+    // 3. Criar tabela de controle de migrações se não existir
     await client.query(`
       CREATE TABLE IF NOT EXISTS _farmapro_migrations (
         versao VARCHAR(255) PRIMARY KEY,
@@ -53,27 +129,30 @@ export async function executarMigracoes(poolOverride?: pg.Pool): Promise<{
       );
     `);
 
-    // 3. Localizar arquivos de migração
+    // 4. Localizar arquivos de migração
     const migrationsDir = path.resolve(__dirname, '../../../../database/migrations');
     const arquivos = fs
       .readdirSync(migrationsDir)
       .filter(f => f.endsWith('.sql'))
       .sort();
 
-    // 4. Buscar migrações já executadas
+    // 5. Buscar migrações já executadas anteriormente
     const resMigradas = await client.query<{ versao: string }>(
       `SELECT versao FROM _farmapro_migrations ORDER BY versao ASC;`
     );
     const executadas = new Set(resMigradas.rows.map(r => r.versao));
 
-    // 5. Aplicar migrações pendentes em ordem
+    console.log(`[FARMPRO MIGRAÇÕES] Total de scripts encontrados: ${arquivos.length}`);
+    console.log(`[FARMPRO MIGRAÇÕES] Migrações já aplicadas: ${executadas.size}`);
+
+    // 6. Aplicar migrações pendentes em ordem estrita
     for (const arq of arquivos) {
       if (executadas.has(arq)) {
         jaExistentes.push(arq);
         continue;
       }
 
-      console.log(`[FARMPRO MIGRAÇÕES] Aplicando: ${arq}...`);
+      console.log(`[FARMPRO MIGRAÇÕES] Aplicando [${arq}]...`);
       const sql = fs.readFileSync(path.join(migrationsDir, arq), 'utf-8');
 
       await client.query('BEGIN');
@@ -93,7 +172,7 @@ export async function executarMigracoes(poolOverride?: pg.Pool): Promise<{
       }
     }
 
-    // 6. Carga de Dados Iniciais Mínimos se banco estiver vazio (Bootstrap seguro)
+    // 7. Carga de Dados Iniciais Mínimos se banco estiver vazio (Bootstrap seguro)
     const checkEmpresas = await client.query<{ count: string }>(
       `SELECT count(*)::text as count FROM empresas;`
     );
@@ -164,7 +243,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
       process.exit(0);
     })
     .catch((err) => {
-      console.error('\n[FARMPRO MIGRAÇÕES] ERRO FATAL:', err);
+      console.error('\n[FARMPRO MIGRAÇÕES] ERRO FATAL:', err.message || err);
       process.exit(1);
     });
 }

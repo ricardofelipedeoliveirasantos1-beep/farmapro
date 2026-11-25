@@ -9,13 +9,13 @@ import {
 
 interface BalcaoOptionsModalProps {
   aberto: boolean;
-  aoReiniciarDadosDemo: () => void;
+  aoRecarregarFila: () => void;
   aoFechar: () => void;
 }
 
 export const BalcaoOptionsModal: React.FC<BalcaoOptionsModalProps> = ({
   aberto,
-  aoReiniciarDadosDemo,
+  aoRecarregarFila,
   aoFechar,
 }) => {
   if (!aberto) return null;
@@ -93,28 +93,27 @@ export const BalcaoOptionsModal: React.FC<BalcaoOptionsModalProps> = ({
             </ol>
           </div>
 
-          {/* Seção de Ações Rápidas de Demonstração */}
+          {/* Seção de Sincronização com o Banco */}
           <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl space-y-2">
             <h4 className="font-bold text-slate-700 text-xs flex items-center gap-1.5">
               <Info className="w-4 h-4 text-slate-500" />
-              Dados do Catálogo e Testes
+              Persistência no Banco de Dados
             </h4>
             <p className="text-slate-600 leading-relaxed">
-              O catálogo de medicamentos de demonstração contém 56 itens padronizados pela Anvisa
-              com estoque, PMC, PBM e sugestões intercambiáveis (Referência, Similar e Genérico).
+              A fila de pré-vendas é a fonte de verdade do PostgreSQL: cada criação, edição ou
+              exclusão é confirmada pela API antes de aparecer nesta tela. Recarregar a fila apenas
+              relê os dados oficiais — nada é resetado no banco.
             </p>
             <button
               type="button"
               onClick={() => {
-                if (confirm('Deseja resetar as pré-vendas e reiniciar o catálogo para os padrões de teste?')) {
-                  aoReiniciarDadosDemo();
-                  aoFechar();
-                }
+                aoRecarregarFila();
+                aoFechar();
               }}
               className="w-full mt-1 py-2 px-3 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 rounded-lg font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-blue-600" />
-              <span>Reiniciar Dados de Demonstração</span>
+              <span>Recarregar Fila do Banco</span>
             </button>
           </div>
         </div>

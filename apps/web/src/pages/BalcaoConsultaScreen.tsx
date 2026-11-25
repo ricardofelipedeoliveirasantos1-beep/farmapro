@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useAuth } from '../contexts/AuthContext.js';
 import { DemoCatalogService } from '../services/demoCatalogService.js';
-import { DemoPreSalesService } from '../services/demoPreSalesService.js';
-import { PreVendasApiService } from '../services/preVendasApiService.js';
+import {
+  PreVendasApiService,
+  PreVendaApiError,
+} from '../services/preVendasApiService.js';
 import { MedicamentoDemonstrativo } from '../services/demoCatalogData.js';
 import {
   CartItemBalcao,
@@ -48,7 +50,7 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
   aoTrocarUsuario,
   aoSair,
 }) => {
-  const { usuario, filialAtiva } = useAuth();
+  const { usuario, filialAtiva, token } = useAuth();
 
   // Módulo / Aba Ativa do Painel de Venda (Separação estrita dos módulos conforme solicitação)
   const [abaAtiva, setAbaAtiva] = useState<OpcaoMenuPainelVenda>('pre-venda');
@@ -93,10 +95,10 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
   const [acaoVendedorPendente, setAcaoVendedorPendente] = useState<'SALVAR' | 'IMPRIMIR'>('SALVAR');
   const salvandoPreVendaRef = useRef<boolean>(false);
 
-  // Fila de Pré-vendas
-  const [listaPreVendas, setListaPreVendas] = useState<PreVendaDemo[]>(() =>
-    DemoPreSalesService.getPreVendas(),
-  );
+  // Fila de Pré-vendas — espelho do PostgreSQL (a API é a fonte de verdade)
+  const [listaPreVendas, setListaPreVendas] = useState<PreVendaDemo[]>([]);
+  const [salvandoPreVenda, setSalvandoPreVenda] = useState<boolean>(false);
+  const [erroPersistencia, setErroPersistencia] = useState<string | null>(null);
 
   // Extração do multiplicador de quantidade (ex: 3*ome -> mult: 3, query: ome)
   const { multiplier, query: queryLimpa } = useMemo(
@@ -148,6 +150,24 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
   useEffect(() => {
     inputBuscaRef.current?.focus();
   }, []);
+
+  // Carrega a fila real do PostgreSQL (tratando falhas silenciosamente no console para manter a interface limpa)
+  const carregarPreVendas = useCallback(async (tokenSobrescrito?: string) => {
+    try {
+      const tokenEfetivo = tokenSobrescrito !== undefined ? tokenSobrescrito : token;
+      const preVendas = await PreVendasApiService.listarPreVendas(undefined, tokenEfetivo);
+      setListaPreVendas(preVendas);
+      setErroPersistencia(null);
+    } catch (erro) {
+      setListaPreVendas([]);
+      console.error('[FARMAPRO BALCÃO] Falha ao sincronizar fila de pré-vendas:', erro);
+    }
+  }, [token]);
+
+  // Recupera a fila ao abrir/recarregar a aplicação
+  useEffect(() => {
+    void carregarPreVendas();
+  }, [carregarPreVendas]);
 
   // Ajusta o índice selecionado quando a lista de busca mudar
   useEffect(() => {
@@ -222,6 +242,7 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
       } else {
         // Novo produto distinto recebe o próximo número sequencial de inclusão (#N no topo até #1 na base)
         novoItem = {
+          produtoId: med.produtoId,
           medication: med,
           quantity: quantidadeValida,
           unitPrice: med.preco,
@@ -358,90 +379,86 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
     }
   };
 
-  // Confirmação final após validação do vendedor (2º Enter no modal)
-  const handleConfirmarVendedorPreVenda = (vendedor: VendedorResponsavel) => {
-    if (salvandoPreVendaRef.current) return;
+  // Confirmação final após validação do vendedor (2º Enter no modal).
+  // A operação só é dada como concluída depois da confirmação real da API/PostgreSQL.
+  const handleConfirmarVendedorPreVenda = async (vendedor: VendedorResponsavel) => {
+    if (salvandoPreVendaRef.current || salvandoPreVenda) return;
     salvandoPreVendaRef.current = true;
+    setSalvandoPreVenda(true);
+    setErroPersistencia(null);
 
     try {
-      setModalVendedorAberto(false);
+      const criadoPor = {
+        id: usuario?.id,
+        nome: usuario?.nome
+          ? `${usuario.nome} (${usuario.matricula || 'Balcão'})`
+          : 'Operador Balcão',
+      };
+      const vendedorDados = { matricula: vendedor.matricula, nome: vendedor.nome };
 
-      let preVendaFinal: PreVendaDemo | null = null;
+      let preVendaFinal: PreVendaDemo;
 
       if (preVendaEmEdicao) {
-        // Atualiza rigorosamente o mesmo registro de pré-venda preservando seu número original (ex: PV-000156)
-        preVendaFinal = DemoPreSalesService.updatePreVenda(
+        preVendaFinal = await PreVendasApiService.atualizarPreVenda(
           preVendaEmEdicao.id,
           sacola,
           totaisSacola,
           cliente,
-          {
-            matricula: vendedor.matricula,
-            nome: vendedor.nome,
-          },
-          {
-            id: usuario?.id,
-            nome: usuario?.nome ? `${usuario.nome} (${usuario.matricula || 'Balcão'})` : 'Operador Balcão',
-          },
+          vendedorDados,
+          criadoPor,
+          token,
         );
-        // Persistência assíncrona oficial no PostgreSQL via API
-        PreVendasApiService.atualizarPreVenda(
-          preVendaEmEdicao.id,
-          sacola,
-          totaisSacola,
-          cliente,
-          { matricula: vendedor.matricula, nome: vendedor.nome },
-          { id: usuario?.id, nome: usuario?.nome ? `${usuario.nome} (${usuario.matricula || 'Balcão'})` : 'Operador Balcão' },
-        ).catch(() => {});
         setPreVendaEmEdicao(null);
       } else {
-        // Cria nova pré-venda gerando novo número sequencial (ex: PV-000157)
-        preVendaFinal = DemoPreSalesService.savePreVenda(
+        preVendaFinal = await PreVendasApiService.salvarPreVenda(
           sacola,
           totaisSacola,
           cliente,
-          {
-            matricula: vendedor.matricula,
-            nome: vendedor.nome,
-          },
-          {
-            id: usuario?.id,
-            nome: usuario?.nome ? `${usuario.nome} (${usuario.matricula || 'Balcão'})` : 'Operador Balcão',
-          },
+          vendedorDados,
+          criadoPor,
+          token,
         );
-        // Persistência assíncrona oficial no PostgreSQL via API
-        PreVendasApiService.salvarPreVenda(
-          sacola,
-          totaisSacola,
-          cliente,
-          { matricula: vendedor.matricula, nome: vendedor.nome },
-          { id: usuario?.id, nome: usuario?.nome ? `${usuario.nome} (${usuario.matricula || 'Balcão'})` : 'Operador Balcão' },
-        ).catch(() => {});
       }
+
+      // Fecha o modal APENAS após persistência real confirmada no PostgreSQL
+      setModalVendedorAberto(false);
 
       setUltimaPreVendaCriada(preVendaFinal);
       setComandaConcluida(preVendaFinal);
-      setListaPreVendas(DemoPreSalesService.getPreVendas());
       setSacola([]);
       setDescontoGlobal(0);
       setModoExclusaoSacola(false);
       setCliente({ name: 'Consumidor Final', cpf: '', convenio: 'NENHUM' });
 
+      // Entra na aba de Pré-Vendas após salvar
+      setAbaAtiva('pre-venda');
+
+      // Sincroniza a fila com o banco (não com estado local/mock)
+      await carregarPreVendas();
+
       // Conclui a operação e inicia automaticamente a impressão da pré-venda (Seção 7)
       setTimeout(() => {
         window.print();
       }, 250);
+    } catch (erro) {
+      const mensagem =
+        erro instanceof PreVendaApiError
+          ? erro.message
+          : erro instanceof Error
+            ? erro.message
+            : 'Falha desconhecida ao salvar a pré-venda.';
+      setErroPersistencia(mensagem);
+      // Preserva a sacola e a edição: nada foi gravado, então nada pode ser confirmado.
+      window.alert(`ATENÇÃO: a pré-venda NÃO foi salva no banco de dados.\n\n${mensagem}`);
     } finally {
-      setTimeout(() => {
-        salvandoPreVendaRef.current = false;
-        setAcaoVendedorPendente('SALVAR');
-      }, 600);
+      salvandoPreVendaRef.current = false;
+      setSalvandoPreVenda(false);
+      setAcaoVendedorPendente('SALVAR');
     }
   };
 
   // Carregar Pré-venda selecionada na Sacola para Edição
   const handleCarregarPreVendaNaSacola = (pv: PreVendaDemo) => {
-    DemoPreSalesService.setPreVendaStatus(pv.id, 'IN_EDIT');
     setSacola(
       pv.items.map((it, idx) => ({
         ...it,
@@ -461,7 +478,6 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
   // Descartar Edição e voltar a sacola limpa
   const handleDescartarEdicaoPreVenda = () => {
     if (preVendaEmEdicao) {
-      DemoPreSalesService.setPreVendaStatus(preVendaEmEdicao.id, 'PENDING_CASHIER');
       setPreVendaEmEdicao(null);
     }
     setSacola([]);
@@ -484,10 +500,17 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
     }
   };
 
-  // Cancelar ou Excluir pré-venda da fila
-  const handleCancelarPreVenda = (id: string) => {
-    DemoPreSalesService.deletePreVenda(id);
-    setListaPreVendas(DemoPreSalesService.getPreVendas());
+  // Cancelar ou Excluir pré-venda da fila (somente após confirmação do PostgreSQL)
+  const handleCancelarPreVenda = async (id: string) => {
+    try {
+      await PreVendasApiService.excluirPreVenda(id, token);
+      await carregarPreVendas();
+    } catch (erro) {
+      const mensagem =
+        erro instanceof Error ? erro.message : 'Falha ao excluir a pré-venda.';
+      setErroPersistencia(mensagem);
+      window.alert(`ATENÇÃO: a pré-venda NÃO foi excluída.\n\n${mensagem}`);
+    }
   };
 
   // Event Listener Global de Atalhos de Teclado
@@ -511,30 +534,18 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         return;
       }
 
-      // 2. Tecla ESC: Cancelar ou fechar operação atual
+      // 2. Tecla ESC: Sempre retorna para a pesquisa de medicamentos
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (itemExclusaoConfirmando !== null) {
-          setItemExclusaoConfirmando(null);
-          return;
-        }
-        if (isAnyModalOpen()) {
-          setModalClienteAberto(false);
-          setModalDescontoAberto(false);
-          setModalPreVendasAberto(false);
-          setModalOpcoesAberto(false);
-          setModalVendedorAberto(false);
-          setComandaConcluida(null);
-          inputBuscaRef.current?.focus();
-        } else if (modoExclusaoSacola) {
-          setModoExclusaoSacola(false);
-          inputBuscaRef.current?.focus();
-        } else if (medicamentoFixado !== null) {
-          handleDestravarMedicamento();
-        } else if (termoBusca) {
-          setTermoBusca('');
-          inputBuscaRef.current?.focus();
-        }
+        setItemExclusaoConfirmando(null);
+        setModalClienteAberto(false);
+        setModalDescontoAberto(false);
+        setModalPreVendasAberto(false);
+        setModalOpcoesAberto(false);
+        setModalVendedorAberto(false);
+        setComandaConcluida(null);
+        setModoExclusaoSacola(false);
+        inputBuscaRef.current?.focus();
         return;
       }
 
@@ -883,12 +894,16 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
       <IdentificarVendedorModal
         aberto={modalVendedorAberto}
         acao={acaoVendedorPendente}
+        salvando={salvandoPreVenda}
+        erroSalvamento={erroPersistencia}
         matriculaInicial={usuario?.matricula || ''}
         aoConfirmar={handleConfirmarVendedorPreVenda}
         aoFechar={() => {
-          setModalVendedorAberto(false);
-          setAcaoVendedorPendente('SALVAR');
-          inputBuscaRef.current?.focus();
+          if (!salvandoPreVenda) {
+            setModalVendedorAberto(false);
+            setAcaoVendedorPendente('SALVAR');
+            inputBuscaRef.current?.focus();
+          }
         }}
       />
 
@@ -926,11 +941,7 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         temSacolaAtiva={sacola.length > 0}
         aoCarregarPreVendaNaSacola={handleCarregarPreVendaNaSacola}
         aoCancelarPreVenda={handleCancelarPreVenda}
-        aoExcluirPreVenda={(id) => {
-          DemoPreSalesService.deletePreVenda(id);
-          PreVendasApiService.excluirPreVenda(id).catch(() => {});
-          setListaPreVendas(DemoPreSalesService.getPreVendas());
-        }}
+        aoExcluirPreVenda={handleCancelarPreVenda}
         aoImprimirPreVenda={pv => {
           setModalPreVendasAberto(false);
           setComandaConcluida(pv);
@@ -946,14 +957,8 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
 
       <BalcaoOptionsModal
         aberto={modalOpcoesAberto}
-        aoReiniciarDadosDemo={() => {
-          DemoPreSalesService.resetStore();
-          setListaPreVendas(DemoPreSalesService.getPreVendas());
-          setSacola([]);
-          setDescontoGlobal(0);
-          setMedicamentoFixado(null);
-          setTermoBusca('');
-          setModoExclusaoSacola(false);
+        aoRecarregarFila={() => {
+          void carregarPreVendas();
         }}
         aoFechar={() => {
           setModalOpcoesAberto(false);

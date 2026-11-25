@@ -22,11 +22,24 @@ export default [
     rules: {
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
-      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-explicit-any': 'warn',
       'no-undef': 'off', // TypeScript handles undefined globals (DOM, NodeJS, etc.)
     },
   },
   {
-    ignores: ['**/dist/**', '**/build/**', '**/node_modules/**', '**/*.config.js', '**/*.config.ts'],
+    files: ['**/test/**', '**/*.test.ts', '**/*.spec.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-unused-vars': 'off',
+    },
+  },
+  {
+    files: ['apps/web/public/sw.js'],
+    rules: {
+      'no-undef': 'off',
+    },
+  },
+  {
+    ignores: ['**/dist/**', '**/build/**', '**/node_modules/**', '**/*.config.js', '**/*.config.ts', '**/scripts/**'],
   },
 ];

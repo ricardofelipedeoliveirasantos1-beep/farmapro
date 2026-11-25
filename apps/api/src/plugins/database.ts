@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import fp from 'fastify-plugin';
 import { obterPool, fecharPool, verificarSaudeBanco, executarTransacaoTenant } from '../db/pool.js';
 import pg from 'pg';
 
@@ -14,8 +15,9 @@ declare module 'fastify' {
 
 /**
  * Plugin Fastify para injeção e gerenciamento do ciclo de vida do PostgreSQL.
+ * Utiliza fastify-plugin para quebrar o encapsulamento e disponibilizar fastify.db em todas as rotas.
  */
-export async function pluginDatabase(fastify: FastifyInstance): Promise<void> {
+async function pluginDatabaseCallback(fastify: FastifyInstance): Promise<void> {
   const pool = obterPool();
 
   fastify.decorate('db', {
@@ -30,3 +32,7 @@ export async function pluginDatabase(fastify: FastifyInstance): Promise<void> {
     await fecharPool();
   });
 }
+
+export const pluginDatabase = fp(pluginDatabaseCallback, {
+  name: 'plugin-database',
+});

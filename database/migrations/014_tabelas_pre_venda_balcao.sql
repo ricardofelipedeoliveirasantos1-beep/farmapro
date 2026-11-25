@@ -100,13 +100,13 @@ ALTER TABLE pre_vendas FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS p_pre_vendas_isolamento ON pre_vendas;
 CREATE POLICY p_pre_vendas_isolamento ON pre_vendas
-  USING (empresa_id = current_empresa_id())
-  WITH CHECK (empresa_id = current_empresa_id());
+  USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+  WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));
 
 ALTER TABLE pre_venda_itens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pre_venda_itens FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS p_pre_venda_itens_isolamento ON pre_venda_itens;
 CREATE POLICY p_pre_venda_itens_isolamento ON pre_venda_itens
-  USING (empresa_id = current_empresa_id())
-  WITH CHECK (empresa_id = current_empresa_id());
+  USING (empresa_id = current_empresa_id() AND filial_autorizada(filial_id))
+  WITH CHECK (empresa_id = current_empresa_id() AND filial_autorizada(filial_id));

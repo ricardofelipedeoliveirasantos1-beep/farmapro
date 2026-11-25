@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS cargos (
   empresa_id UUID NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
   nome VARCHAR(100) NOT NULL,
   descricao TEXT,
-  nivel_acesso VARCHAR(30) NOT NULL CHECK (nivel_acesso IN ('ADMIN', 'GERENTE', 'FARMACEUTICO', 'OPERADOR_CAIXA', 'ATENDENTE')),
+  nivel_acesso VARCHAR(30) NOT NULL DEFAULT 'ATENDENTE' CHECK (nivel_acesso IN ('ADMIN', 'GERENTE', 'FARMACEUTICO', 'OPERADOR_CAIXA', 'ATENDENTE')),
+  nivel_hierarquico INTEGER NOT NULL DEFAULT 3 CHECK (nivel_hierarquico BETWEEN 1 AND 5),
   status VARCHAR(20) NOT NULL DEFAULT 'ATIVO' CHECK (status IN ('ATIVO', 'INATIVO')),
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -97,6 +98,31 @@ CREATE TABLE IF NOT EXISTS cargos (
 );
 
 CREATE INDEX idx_cargos_empresa ON cargos(empresa_id);
+
+-- Trigger para atualização automática de atualizado_em e garantia de consistência de nível padrão
+CREATE OR REPLACE FUNCTION set_cargo_nivel_hierarquico_padrao()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.atualizado_em := NOW();
+  -- Se nivel_hierarquico não foi explicitamente fornecido ou é nulo, aplica mapeamento do padrão corporativo
+  IF NEW.nivel_hierarquico IS NULL THEN
+    NEW.nivel_hierarquico := CASE NEW.nivel_acesso
+      WHEN 'ADMIN' THEN 1
+      WHEN 'GERENTE' THEN 2
+      WHEN 'FARMACEUTICO' THEN 3
+      WHEN 'OPERADOR_CAIXA' THEN 4
+      WHEN 'ATENDENTE' THEN 5
+      ELSE 3
+    END;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_cargos_nivel_hierarquico ON cargos;
+CREATE TRIGGER trg_cargos_nivel_hierarquico
+  BEFORE INSERT OR UPDATE ON cargos
+  FOR EACH ROW EXECUTE FUNCTION set_cargo_nivel_hierarquico_padrao();
 
 -- 6. Tabela de Permissões (Dicionário Imutável de Permissões)
 CREATE TABLE IF NOT EXISTS permissoes (
@@ -140,6 +166,8 @@ CREATE TABLE IF NOT EXISTS usuarios_filiais_permissoes (
   criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_usuario_filial_permissao UNIQUE (usuario_filial_id, permissao_id)
 );
+
+CREATE INDEX idx_usuarios_filiais_permissoes_uf ON usuarios_filiais_permissoes(usuario_filial_id);
 
 -- 10. Dispositivos e Terminais de PDV Autorizados
 CREATE TABLE IF NOT EXISTS dispositivos_autorizados (

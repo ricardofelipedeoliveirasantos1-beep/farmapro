@@ -53,14 +53,20 @@ ALTER TABLE tentativas_acesso_operacional FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS p_tentativas_operacional_isolamento ON tentativas_acesso_operacional;
 CREATE POLICY p_tentativas_operacional_isolamento ON tentativas_acesso_operacional
-  AS RESTRICTIVE
   FOR ALL
   TO farmapro_app
   USING (
-    empresa_id IS NULL OR empresa_id = NULLIF(current_setting('app.empresa_id', TRUE), '')::UUID
+    empresa_id = current_empresa_id()
   )
   WITH CHECK (
-    empresa_id IS NULL OR empresa_id = NULLIF(current_setting('app.empresa_id', TRUE), '')::UUID
+    empresa_id = current_empresa_id()
   );
 
 GRANT SELECT, INSERT ON tentativas_acesso_operacional TO farmapro_app;
+REVOKE UPDATE, DELETE ON tentativas_acesso_operacional FROM farmapro_app;
+
+-- Imutabilidade da trilha forense de autenticações operacionais
+DROP TRIGGER IF EXISTS trg_bloquear_mutacao_tentativas_operacional ON tentativas_acesso_operacional;
+CREATE TRIGGER trg_bloquear_mutacao_tentativas_operacional
+  BEFORE UPDATE OR DELETE ON tentativas_acesso_operacional
+  FOR EACH ROW EXECUTE FUNCTION impedir_alteracao_registro_imutavel();

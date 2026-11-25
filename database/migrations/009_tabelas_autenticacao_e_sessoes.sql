@@ -120,16 +120,249 @@ CREATE TABLE IF NOT EXISTS tentativas_login_rate_limit (
 ALTER TABLE usuarios_sessoes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE usuarios_sessoes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_usuarios_sessoes_isolamento ON usuarios_sessoes;
-CREATE POLICY p_usuarios_sessoes_isolamento ON usuarios_sessoes
-  USING (empresa_id IS NULL OR empresa_id = current_empresa_id())
-  WITH CHECK (empresa_id IS NULL OR empresa_id = current_empresa_id());
+DROP POLICY IF EXISTS p_usuarios_sessoes_select ON usuarios_sessoes;
+DROP POLICY IF EXISTS p_usuarios_sessoes_insert ON usuarios_sessoes;
+DROP POLICY IF EXISTS p_usuarios_sessoes_update ON usuarios_sessoes;
+DROP POLICY IF EXISTS p_usuarios_sessoes_delete ON usuarios_sessoes;
+
+-- SELECT de sessões: restrito estritamente ao próprio usuário (nem administradores veem tokens alheios)
+CREATE POLICY p_usuarios_sessoes_select ON usuarios_sessoes
+  FOR SELECT
+  TO farmapro_app
+  USING (
+    current_usuario_id() IS NOT NULL
+    AND usuario_id = current_usuario_id()
+  );
+
+-- INSERT de sessões: registro próprio no login
+CREATE POLICY p_usuarios_sessoes_insert ON usuarios_sessoes
+  FOR INSERT
+  TO farmapro_app
+  WITH CHECK (
+    current_usuario_id() IS NOT NULL
+    AND usuario_id = current_usuario_id()
+  );
+
+-- UPDATE de sessões: próprio usuário ou gestão administrativa para revogação
+CREATE POLICY p_usuarios_sessoes_update ON usuarios_sessoes
+  FOR UPDATE
+  TO farmapro_app
+  USING (
+    current_usuario_id() IS NOT NULL
+    AND (
+      usuario_id = current_usuario_id()
+      OR (
+        current_empresa_id() IS NOT NULL
+        AND empresa_id = current_empresa_id()
+        AND usuario_possui_acesso_corporativo()
+      )
+    )
+  )
+  WITH CHECK (
+    current_usuario_id() IS NOT NULL
+    AND (
+      usuario_id = current_usuario_id()
+      OR (
+        current_empresa_id() IS NOT NULL
+        AND empresa_id = current_empresa_id()
+        AND usuario_possui_acesso_corporativo()
+      )
+    )
+  );
+
+-- DELETE de sessões: próprio usuário ou gestão administrativa para expurgo
+CREATE POLICY p_usuarios_sessoes_delete ON usuarios_sessoes
+  FOR DELETE
+  TO farmapro_app
+  USING (
+    current_usuario_id() IS NOT NULL
+    AND (
+      usuario_id = current_usuario_id()
+      OR (
+        current_empresa_id() IS NOT NULL
+        AND empresa_id = current_empresa_id()
+        AND usuario_possui_acesso_corporativo()
+      )
+    )
+  );
 
 ALTER TABLE usuarios_pins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE usuarios_pins FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS p_usuarios_pins_isolamento ON usuarios_pins;
-CREATE POLICY p_usuarios_pins_isolamento ON usuarios_pins
-  USING (empresa_id = current_empresa_id())
-  WITH CHECK (empresa_id = current_empresa_id());
+DROP POLICY IF EXISTS p_usuarios_pins_select ON usuarios_pins;
+DROP POLICY IF EXISTS p_usuarios_pins_insert ON usuarios_pins;
+DROP POLICY IF EXISTS p_usuarios_pins_update ON usuarios_pins;
+DROP POLICY IF EXISTS p_usuarios_pins_delete ON usuarios_pins;
+
+-- SELECT de PINs: estritamente restrito ao próprio usuário (hashes de PIN NUNCA são expostos a terceiros)
+CREATE POLICY p_usuarios_pins_select ON usuarios_pins
+  FOR SELECT
+  TO farmapro_app
+  USING (
+    current_usuario_id() IS NOT NULL
+    AND current_empresa_id() IS NOT NULL
+    AND empresa_id = current_empresa_id()
+    AND usuario_id = current_usuario_id()
+  );
+
+-- INSERT de PINs: próprio usuário ou gestão corporativa
+CREATE POLICY p_usuarios_pins_insert ON usuarios_pins
+  FOR INSERT
+  TO farmapro_app
+  WITH CHECK (
+    current_usuario_id() IS NOT NULL
+    AND current_empresa_id() IS NOT NULL
+    AND empresa_id = current_empresa_id()
+    AND (
+      usuario_id = current_usuario_id()
+      OR usuario_possui_acesso_corporativo()
+    )
+  );
+
+-- UPDATE de PINs: próprio usuário ou gestão corporativa (reset/bloqueio)
+CREATE POLICY p_usuarios_pins_update ON usuarios_pins
+  FOR UPDATE
+  TO farmapro_app
+  USING (
+    current_usuario_id() IS NOT NULL
+    AND current_empresa_id() IS NOT NULL
+    AND empresa_id = current_empresa_id()
+    AND (
+      usuario_id = current_usuario_id()
+      OR usuario_possui_acesso_corporativo()
+    )
+  )
+  WITH CHECK (
+    current_usuario_id() IS NOT NULL
+    AND current_empresa_id() IS NOT NULL
+    AND empresa_id = current_empresa_id()
+    AND (
+      usuario_id = current_usuario_id()
+      OR usuario_possui_acesso_corporativo()
+    )
+  );
+
+-- DELETE de PINs: próprio usuário ou gestão corporativa
+CREATE POLICY p_usuarios_pins_delete ON usuarios_pins
+  FOR DELETE
+  TO farmapro_app
+  USING (
+    current_usuario_id() IS NOT NULL
+    AND current_empresa_id() IS NOT NULL
+    AND empresa_id = current_empresa_id()
+    AND (
+      usuario_id = current_usuario_id()
+      OR usuario_possui_acesso_corporativo()
+    )
+  );
+
+-- 7. Visões Administrativas Seguras (Sem Exposição de Credenciais ou Tokens)
+
+-- Visão administrativa de status de PINs (omite rigorosamente pin_hash)
+CREATE OR REPLACE VIEW vw_usuarios_pins_status AS
+SELECT 
+  up.id,
+  up.usuario_id,
+  up.empresa_id,
+  up.filial_id,
+  up.dispositivo_id,
+  up.tentativas_falhas,
+  up.bloqueado_ate,
+  up.ativo,
+  up.criado_em,
+  up.atualizado_em
+FROM usuarios_pins up
+WHERE up.empresa_id = current_empresa_id()
+  AND (
+    up.usuario_id = current_usuario_id()
+    OR usuario_possui_acesso_corporativo()
+  );
+
+-- Visão administrativa de sessões ativas (omite rigorosamente refresh_token_hash)
+CREATE OR REPLACE VIEW vw_sessoes_ativas_administrativas AS
+SELECT 
+  s.id,
+  s.usuario_id,
+  s.empresa_id,
+  s.filial_id,
+  s.dispositivo_id,
+  s.ip_origem,
+  s.user_agent,
+  s.criado_em,
+  s.expira_em,
+  s.revogado_em
+FROM usuarios_sessoes s
+WHERE s.empresa_id = current_empresa_id()
+  AND (
+    s.usuario_id = current_usuario_id()
+    OR usuario_possui_acesso_corporativo()
+  );
+
+-- 8. Função de Redefinição Controlada e Segura de PIN Operacional
+CREATE OR REPLACE FUNCTION redefinir_pin_operacional_seguro(
+  p_usuario_alvo_id UUID,
+  p_dispositivo_id UUID,
+  p_novo_pin_hash VARCHAR(255)
+)
+RETURNS BOOLEAN AS $$
+DECLARE
+  v_empresa_id UUID;
+  v_usuario_id UUID;
+BEGIN
+  v_empresa_id := current_empresa_id();
+  v_usuario_id := current_usuario_id();
+
+  IF v_empresa_id IS NULL OR v_usuario_id IS NULL THEN
+    RAISE EXCEPTION 'Acesso negado: contexto de autenticação ausente.' USING ERRCODE = '42501';
+  END IF;
+
+  -- Apenas o próprio usuário ou perfil corporativo pode redefinir o PIN
+  IF v_usuario_id != p_usuario_alvo_id AND NOT usuario_possui_acesso_corporativo() THEN
+    RAISE EXCEPTION 'Acesso negado: permissão insuficiente para redefinir o PIN deste usuário.' USING ERRCODE = '42501';
+  END IF;
+
+  -- Atualiza o PIN e zera contadores de erro
+  UPDATE usuarios_pins
+  SET 
+    pin_hash = p_novo_pin_hash,
+    tentativas_falhas = 0,
+    bloqueado_ate = NULL,
+    ativo = TRUE,
+    atualizado_em = NOW()
+  WHERE usuario_id = p_usuario_alvo_id
+    AND dispositivo_id = p_dispositivo_id
+    AND empresa_id = v_empresa_id;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Registro de PIN não encontrado para o usuário e dispositivo informados.' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- Registra na auditoria sem expor hashes
+  INSERT INTO auditoria_logs (
+    empresa_id,
+    usuario_id,
+    operacao,
+    tabela_afetada,
+    registro_afetado_id,
+    dados_novos
+  ) VALUES (
+    v_empresa_id,
+    v_usuario_id,
+    'UPDATE',
+    'usuarios_pins',
+    p_usuario_alvo_id::TEXT,
+    jsonb_build_object('acao', 'REDEFINICAO_PIN_SEGURO', 'dispositivo_id', p_dispositivo_id)
+  );
+
+  RETURN TRUE;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
+
+REVOKE ALL ON FUNCTION redefinir_pin_operacional_seguro(UUID, UUID, VARCHAR) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION redefinir_pin_operacional_seguro(UUID, UUID, VARCHAR) TO farmapro_app;
+
+GRANT SELECT ON vw_usuarios_pins_status TO farmapro_app;
+GRANT SELECT ON vw_sessoes_ativas_administrativas TO farmapro_app;
 
 -- Concessão ao papel da aplicação
 GRANT SELECT, INSERT, UPDATE, DELETE ON usuarios_sessoes TO farmapro_app;
