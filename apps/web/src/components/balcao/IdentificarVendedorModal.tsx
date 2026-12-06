@@ -15,6 +15,12 @@ import { VendedorResponsavel } from '../../types/balcao.js';
 export interface IdentificarVendedorModalProps {
   aberto: boolean;
   matriculaInicial?: string;
+  operadorAutenticado?: {
+    id: string;
+    matricula?: string;
+    nome: string;
+    cargoNome?: string;
+  } | null;
   acao?: 'SALVAR' | 'IMPRIMIR';
   salvando?: boolean;
   erroSalvamento?: string | null;
@@ -25,6 +31,7 @@ export interface IdentificarVendedorModalProps {
 export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> = ({
   aberto,
   matriculaInicial = '',
+  operadorAutenticado = null,
   acao: _acao = 'SALVAR',
   salvando = false,
   erroSalvamento = null,
@@ -36,15 +43,49 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
 
   const inputMatriculaRef = useRef<HTMLInputElement>(null);
 
+  const consultarVendedorOuAutenticado = (matEntrada: string): ResultadoValidacaoVendedor => {
+    const matNormalizada = (matEntrada || '').trim().toUpperCase();
+    if (!matNormalizada) {
+      return {
+        valido: false,
+        mensagemErro: 'Informe a matrícula do vendedor responsável.',
+      };
+    }
+
+    const matOperador = (operadorAutenticado?.matricula || '').trim().toUpperCase();
+    const coincideOperador =
+      Boolean(operadorAutenticado && matOperador) &&
+      (matNormalizada === matOperador ||
+        (/^\d+$/.test(matNormalizada) &&
+          /^\d+$/.test(matOperador) &&
+          parseInt(matNormalizada, 10) === parseInt(matOperador, 10)));
+
+    if (coincideOperador && operadorAutenticado) {
+      return {
+        valido: true,
+        vendedor: {
+          id: operadorAutenticado.id,
+          matricula: matOperador,
+          nome: operadorAutenticado.nome,
+          cargoNome: operadorAutenticado.cargoNome || 'Atendente de Balcão',
+        },
+      };
+    }
+
+    return VendedoresService.consultarVendedor(matNormalizada);
+  };
+
   // Inicializa estado e foca o campo de matrícula ao abrir
   useEffect(() => {
     if (aberto) {
-      const inicialLimpa = (matriculaInicial || '').replace(/\D/g, '');
-      const matFinal = inicialLimpa || '01'; // Default demonstrativo 01 (Carlos Silva)
+      const inicialLimpa = (matriculaInicial || operadorAutenticado?.matricula || '')
+        .trim()
+        .toUpperCase();
+      const matFinal = inicialLimpa || '01';
       setMatricula(matFinal);
 
-      // Validação em tempo real imediata
-      const res = VendedoresService.consultarVendedor(matFinal);
+      // Validação em tempo real imediata priorizando o operador autenticado na estação
+      const res = consultarVendedorOuAutenticado(matFinal);
       setResultado(res);
 
       setTimeout(() => {
@@ -54,17 +95,16 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
         }
       }, 50);
     }
-  }, [aberto, matriculaInicial]);
+  }, [aberto, matriculaInicial, operadorAutenticado]);
 
   if (!aberto) return null;
 
-  // Validação estrita: somente dígitos numéricos com feedback instantâneo
   const handleMatriculaChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const apenasNumeros = e.target.value.replace(/\D/g, '');
-    setMatricula(apenasNumeros);
+    const valorNormalizado = e.target.value.trim().toUpperCase();
+    setMatricula(valorNormalizado);
 
-    if (apenasNumeros) {
-      const res = VendedoresService.consultarVendedor(apenasNumeros);
+    if (valorNormalizado) {
+      const res = consultarVendedorOuAutenticado(valorNormalizado);
       setResultado(res);
     } else {
       setResultado(null);
@@ -75,17 +115,17 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
   const handleConfirmar = () => {
     if (salvando) return;
 
-    const matLimpa = matricula.trim();
+    const matLimpa = matricula.trim().toUpperCase();
     if (!matLimpa) {
       setResultado({
         valido: false,
-        mensagemErro: 'Informe a matrícula numérica do vendedor (ex.: 01, 02).',
+        mensagemErro: 'Informe a matrícula do vendedor responsável (ex.: 01, 02).',
       });
       inputMatriculaRef.current?.focus();
       return;
     }
 
-    const res = VendedoresService.consultarVendedor(matLimpa);
+    const res = consultarVendedorOuAutenticado(matLimpa);
     setResultado(res);
 
     if (res.valido && res.vendedor) {
@@ -189,7 +229,7 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
             </div>
 
             {/* Campo Compacto Centralizado de Matrícula — Reprodução Fiel da Imagem de Referência */}
-            <div className="flex items-center w-[235px] h-11 bg-white rounded-2xl border-2 border-blue-500 shadow-[0_0_16px_rgba(59,130,246,0.35)] overflow-hidden transition-all focus-within:ring-2 focus-within:ring-cyan-400">
+            <div className="flex items-center w-1/2 max-w-[180px] h-11 bg-white rounded-2xl border-2 border-blue-500 shadow-[0_0_16px_rgba(59,130,246,0.35)] overflow-hidden transition-all focus-within:ring-2 focus-within:ring-cyan-400">
               <input
                 ref={inputMatriculaRef}
                 type="text"
@@ -200,7 +240,7 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
                 disabled={salvando}
                 placeholder=""
                 maxLength={8}
-                className="flex-1 h-full pl-5 pr-2 bg-white text-xl font-black text-slate-900 tracking-wider outline-none text-left"
+                className="flex-1 h-full px-2 bg-white text-xl font-black text-slate-900 tracking-wider outline-none text-center"
                 autoComplete="off"
                 spellCheck={false}
               />
@@ -208,11 +248,6 @@ export const IdentificarVendedorModal: React.FC<IdentificarVendedorModalProps> =
                 <User className="w-4 h-4 stroke-[2.2]" />
               </div>
             </div>
-
-            {/* Subtítulo auxiliar com orientação */}
-            <p className="text-center text-[11px] text-slate-500 font-medium mt-1.5">
-              Apenas números (ex.: 01, 02, 03, 04).
-            </p>
           </div>
 
           {/* Seção: Cartão Verde de Vendedor Identificado */}

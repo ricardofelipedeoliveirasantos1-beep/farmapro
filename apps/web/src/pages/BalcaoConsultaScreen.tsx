@@ -42,15 +42,17 @@ interface BalcaoConsultaScreenProps {
   aoVoltarPortal?: () => void;
   aoAbrirMenu?: () => void;
   aoTrocarUsuario?: () => void;
+  aoBloquearEstacao?: () => void;
   aoSair?: () => void;
 }
 
 export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
   aoVoltarPortal: _aoVoltarPortal,
   aoTrocarUsuario,
+  aoBloquearEstacao,
   aoSair,
 }) => {
-  const { usuario, filialAtiva, token } = useAuth();
+  const { operadorEstacao, filialAtiva, token, bloquearEstacao } = useAuth();
 
   // Módulo / Aba Ativa do Painel de Venda (Separação estrita dos módulos conforme solicitação)
   const [abaAtiva, setAbaAtiva] = useState<OpcaoMenuPainelVenda>('pre-venda');
@@ -109,13 +111,60 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
   // Medicamentos ocultos até que uma busca seja realizada (conforme solicitação do proprietário)
   const temBuscaAtiva = queryLimpa.trim().length > 0;
 
-  // Filtragem dos medicamentos demonstrativos apenas quando houver busca ativa
+  // Resultados reais do PostgreSQL (fonte oficial quando a estação está autenticada)
+  const [produtosApi, setProdutosApi] = useState<MedicamentoDemonstrativo[]>([]);
+  const [buscandoProdutosApi, setBuscandoProdutosApi] = useState<boolean>(false);
+  const [erroBuscaProdutosApi, setErroBuscaProdutosApi] = useState<string | null>(null);
+
+  // Consulta o catálogo real da empresa/filial autenticada sempre que o termo mudar.
+  // Sem token, mantém apenas o catálogo demonstrativo para navegação offline.
+  useEffect(() => {
+    if (!temBuscaAtiva || !token) {
+      setProdutosApi([]);
+      setErroBuscaProdutosApi(null);
+      setBuscandoProdutosApi(false);
+      return;
+    }
+
+    let cancelado = false;
+    setBuscandoProdutosApi(true);
+    setErroBuscaProdutosApi(null);
+
+    PreVendasApiService.pesquisarProdutosBalcao(queryLimpa, token)
+      .then((produtos) => {
+        if (!cancelado) {
+          setProdutosApi(produtos);
+        }
+      })
+      .catch((erro) => {
+        if (cancelado) return;
+        setProdutosApi([]);
+        setErroBuscaProdutosApi(
+          erro instanceof Error
+            ? erro.message
+            : 'Falha ao pesquisar produtos no banco de dados.',
+        );
+      })
+      .finally(() => {
+        if (!cancelado) {
+          setBuscandoProdutosApi(false);
+        }
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [temBuscaAtiva, queryLimpa, token]);
+
+  // Com backend conectado, apenas produtos reais são sugeridos; o catálogo
+  // demonstrativo fica restrito ao modo não autenticado.
   const medicamentosFiltrados = useMemo(
     () => {
       if (!temBuscaAtiva) return [];
+      if (token) return produtosApi;
       return DemoCatalogService.filterMedications(queryLimpa, modoBusca, false);
     },
-    [temBuscaAtiva, queryLimpa, modoBusca],
+    [temBuscaAtiva, queryLimpa, modoBusca, token, produtosApi],
   );
 
   // Sugestões Intercambiáveis calculadas para o produto fixado
@@ -389,9 +438,9 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
 
     try {
       const criadoPor = {
-        id: usuario?.id,
-        nome: usuario?.nome
-          ? `${usuario.nome} (${usuario.matricula || 'Balcão'})`
+        id: operadorEstacao?.id,
+        nome: operadorEstacao?.nome
+          ? `${operadorEstacao.nome} (${operadorEstacao.matricula || 'Balcão'})`
           : 'Operador Balcão',
       };
       const vendedorDados = { matricula: vendedor.matricula, nome: vendedor.nome };
@@ -420,11 +469,19 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         );
       }
 
+      const preVendaComOperador: PreVendaDemo = {
+        ...preVendaFinal,
+        vendedorMatricula: preVendaFinal.vendedorMatricula || vendedorDados.matricula,
+        vendedorNome: preVendaFinal.vendedorNome || vendedorDados.nome,
+        attendantName: preVendaFinal.attendantName || vendedorDados.nome,
+        criadoPorNome: criadoPor.nome,
+      };
+
       // Fecha o modal APENAS após persistência real confirmada no PostgreSQL
       setModalVendedorAberto(false);
 
-      setUltimaPreVendaCriada(preVendaFinal);
-      setComandaConcluida(preVendaFinal);
+      setUltimaPreVendaCriada(preVendaComOperador);
+      setComandaConcluida(preVendaComOperador);
       setSacola([]);
       setDescontoGlobal(0);
       setModoExclusaoSacola(false);
@@ -449,7 +506,7 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
             : 'Falha desconhecida ao salvar a pré-venda.';
       setErroPersistencia(mensagem);
       // Preserva a sacola e a edição: nada foi gravado, então nada pode ser confirmado.
-      window.alert(`ATENÇÃO: a pré-venda NÃO foi salva no banco de dados.\n\n${mensagem}`);
+      // A mensagem de erro é exibida exclusivamente dentro do modal de identificação do vendedor.
     } finally {
       salvandoPreVendaRef.current = false;
       setSalvandoPreVenda(false);
@@ -487,17 +544,6 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
     setTimeout(() => {
       inputBuscaRef.current?.focus();
     }, 50);
-  };
-
-  // Alternância de Tela Cheia Global (F11)
-  const handleToggleFullScreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
-    }
   };
 
   // Cancelar ou Excluir pré-venda da fila (somente após confirmação do PostgreSQL)
@@ -599,13 +645,6 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         return;
       }
 
-      // 9. F11: Ativar / Desativar Tela Cheia (FASE 5)
-      if (e.key === 'F11') {
-        e.preventDefault();
-        handleToggleFullScreen();
-        return;
-      }
-
       // 10. Ações de Teclado sem nenhum modal aberto
       if (!isAnyModalOpen()) {
         // Se estiver no Modo de Exclusão Interativo (F8)
@@ -703,10 +742,20 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
 
   return (
     <div className="h-screen max-h-screen bg-slate-100/70 flex flex-col font-sans select-none text-slate-800 overflow-hidden">
-      {/* 1. Barra Superior Oficial com Logo FarmaPro, Unidade 01, Data/Hora, Ativo, Operador, Tela Cheia, Ajuda e Menu Hambúrguer */}
+      {/* 1. Barra Superior Oficial com Logo FarmaPro, Filial, Data/Hora, Ativo, Operador, Tela Cheia, Ajuda e Menu Hambúrguer */}
       <PainelVendaHeader
-        operadorNome={usuario?.nome || 'Mariana'}
-        filialNome={filialAtiva?.nome || 'Unidade 01'}
+        operadorEstacao={operadorEstacao}
+        filialNome={
+          operadorEstacao?.filialNome
+            ? operadorEstacao.filialCodigo
+              ? `${operadorEstacao.filialNome} (${operadorEstacao.filialCodigo})`
+              : operadorEstacao.filialNome
+            : filialAtiva
+              ? filialAtiva.codigoFilial
+                ? `${filialAtiva.nome} (${filialAtiva.codigoFilial})`
+                : filialAtiva.nome
+              : 'Filial não identificada'
+        }
         contadorPreVendas={listaPreVendas.filter(pv => pv.status === 'PENDING_CASHIER').length}
         abaAtiva={abaAtiva}
         aoSelecionarOpcaoMenu={(opcao) => {
@@ -720,14 +769,15 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         }}
         aoAbrirAtalhos={() => setModalOpcoesAberto(true)}
         aoTrocarUsuario={aoTrocarUsuario}
+        aoBloquearEstacao={aoBloquearEstacao || (() => bloquearEstacao(false))}
         aoSair={aoSair}
       />
 
       {/* 2. Área Central de Conteúdo por Módulo (Sem barra horizontal secundária) */}
       {abaAtiva === 'pre-venda' ? (
-        <main className="flex-1 p-2 sm:p-2.5 max-w-full w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-2.5 min-h-0 overflow-hidden">
-          {/* Lado Esquerdo: Pesquisa, Ficha Técnica Completa ou Tabela de Resultados (7 colunas) */}
-          <section className="lg:col-span-7 flex flex-col min-w-0 h-full overflow-hidden space-y-2">
+        <main className="flex-1 p-2 sm:p-2.5 max-w-full w-full mx-auto grid grid-cols-1 lg:grid-cols-5 xl:grid-cols-[65fr_35fr] gap-2.5 lg:gap-0 items-stretch min-h-0 overflow-hidden">
+          {/* Lado Esquerdo: Pesquisa, Ficha Técnica Completa ou Tabela de Resultados (65% em xl) */}
+          <section className="lg:col-span-3 xl:col-span-1 flex flex-col min-w-0 h-full overflow-hidden space-y-2">
           {/* Caixa de Pesquisa Full-Width (Preserva exatamente o texto digitado) */}
           <ProductSearch
             termoBusca={termoBusca}
@@ -740,6 +790,17 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
             inputRef={inputBuscaRef}
             totalResultados={medicamentosFiltrados.length}
           />
+
+          {temBuscaAtiva && buscandoProdutosApi && (
+            <p className="px-1 text-[11px] font-medium text-slate-500">
+              Consultando produtos no banco de dados...
+            </p>
+          )}
+          {temBuscaAtiva && !buscandoProdutosApi && erroBuscaProdutosApi && (
+            <p className="px-1 text-[11px] font-medium text-amber-700 line-clamp-2" title={erroBuscaProdutosApi}>
+              {erroBuscaProdutosApi}
+            </p>
+          )}
 
           {/* Transição entre Ficha Completa, Logo FarmaPro (Sem Busca) e Tabela de Resultados (Com Busca) */}
           {medicamentoFixado ? (
@@ -784,8 +845,8 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
           )}
         </section>
 
-        {/* Lado Direito: Sacola de Atendimento / Pré-Venda com Espaço Lateral Otimizado (5 colunas) */}
-        <aside className="lg:col-span-5 flex flex-col min-w-0 h-full overflow-hidden">
+        {/* Lado Direito: Sacola de Atendimento / Pré-Venda (35% em xl) */}
+        <aside className="lg:col-span-2 xl:col-span-1 flex flex-col min-w-0 h-full overflow-hidden">
           <AttendanceCart
             itens={sacola}
             totais={totaisSacola}
@@ -896,7 +957,17 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         acao={acaoVendedorPendente}
         salvando={salvandoPreVenda}
         erroSalvamento={erroPersistencia}
-        matriculaInicial={usuario?.matricula || ''}
+        matriculaInicial={operadorEstacao?.matricula || ''}
+        operadorAutenticado={
+          operadorEstacao
+            ? {
+                id: operadorEstacao.id,
+                matricula: operadorEstacao.matricula,
+                nome: operadorEstacao.nome,
+                cargoNome: operadorEstacao.cargo || operadorEstacao.cargoNome || operadorEstacao.nivelAcesso,
+              }
+            : null
+        }
         aoConfirmar={handleConfirmarVendedorPreVenda}
         aoFechar={() => {
           if (!salvandoPreVenda) {

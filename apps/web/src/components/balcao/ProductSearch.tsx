@@ -22,7 +22,7 @@ export const ProductSearch: React.FC<ProductSearchProps> = ({
   totalResultados,
 }) => {
   return (
-    <div className="bg-white rounded-xl border border-slate-200/90 p-2 sm:p-2.5 shadow-2xs">
+    <div className="bg-white rounded-xl border border-slate-200/90 p-1.5 sm:p-2 shadow-2xs">
       {/* Barra de Pesquisa Principal Full-Width (Sem botão de modo e sem linha de sugestões) */}
       <div className="relative w-full flex items-center">
         <div className="absolute left-3.5 text-slate-400 pointer-events-none flex items-center">
@@ -35,7 +35,7 @@ export const ProductSearch: React.FC<ProductSearchProps> = ({
           value={termoBusca}
           onChange={e => aoMudarBusca(e.target.value)}
           placeholder="Pesquisar por nome, princípio ativo, código interno ou leitor EAN... (Ex: dip ou 3*omeprazol)"
-          className="w-full pl-11 pr-28 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm sm:text-base font-bold text-slate-800 placeholder-slate-400 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition-all shadow-inner"
+          className="w-full pl-11 pr-28 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm sm:text-base font-bold text-slate-800 placeholder-slate-400 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none transition-all shadow-inner"
           autoComplete="off"
           spellCheck={false}
         />

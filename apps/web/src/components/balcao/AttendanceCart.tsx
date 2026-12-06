@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useMemo } from 'react';
 import {
   CartItemBalcao,
   CartTotals,
@@ -12,14 +12,56 @@ import {
   ShoppingBag,
   Layers,
   Coins,
-  FileText,
-  Printer,
   AlertTriangle,
   X,
   Edit3,
-  ChevronUp,
-  ChevronDown,
+  Minus,
+  Plus,
 } from 'lucide-react';
+
+export interface ItemSacolaOrdenado {
+  item: CartItemBalcao;
+  indiceOriginal: number;
+  numeroExibicao: number;
+}
+
+/**
+ * Ordena os itens da sacola em ordem decrescente (último item adicionado sempre no topo)
+ * preservando a numeração sequencial original (#N no topo até #1 na base) e o índice de origem.
+ */
+export function ordenarItensSacolaMaisRecenteNoTopo(
+  itens: CartItemBalcao[],
+): ItemSacolaOrdenado[] {
+  if (itens.length === 0) return [];
+
+  const comNumeros = itens.map((item, idx) => ({
+    item,
+    indiceOriginal: idx,
+    numero: item.numeroSequencial,
+  }));
+
+  const possuiSequencialExplicito = comNumeros.every(
+    (entry) => typeof entry.numero === 'number' && Number.isFinite(entry.numero),
+  );
+
+  if (possuiSequencialExplicito) {
+    return [...comNumeros]
+      .sort((a, b) => (b.numero as number) - (a.numero as number))
+      .map((entry) => ({
+        item: entry.item,
+        indiceOriginal: entry.indiceOriginal,
+        numeroExibicao: entry.numero as number,
+      }));
+  }
+
+  return comNumeros
+    .map((entry, idx) => ({
+      item: entry.item,
+      indiceOriginal: entry.indiceOriginal,
+      numeroExibicao: idx + 1,
+    }))
+    .reverse();
+}
 
 interface AttendanceCartProps {
   itens: CartItemBalcao[];
@@ -48,9 +90,6 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
   cliente,
   preVendaEmEdicao = null,
   aoDescartarEdicaoPreVenda,
-  aoSalvarPreVenda,
-  aoImprimirPreVenda,
-  temUltimaPreVenda = false,
   aoAbrirCliente,
   aoAlterarQuantidade,
   modoExclusao = false,
@@ -59,7 +98,53 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
   aoSelecionarIndiceExclusao,
   aoConfirmarExclusaoItem,
 }) => {
+  const listaRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  const itensOrdenados = useMemo(
+    () => ordenarItensSacolaMaisRecenteNoTopo(itens),
+    [itens],
+  );
+
+  const ultimoEstadoListaRef = useRef<{
+    total: number;
+    topoId: string | number | null;
+    topoQtd: number;
+  }>({
+    total: itens.length,
+    topoId: itensOrdenados[0]?.item.medication.id ?? null,
+    topoQtd: itensOrdenados[0]?.item.quantity ?? 0,
+  });
+
+  // Rolagem automática para o topo (scrollTop = 0) ao adicionar produto ou incrementar quantidade
+  useEffect(() => {
+    const atualTotal = itens.length;
+    const atualTopo = itensOrdenados[0]?.item;
+    const atualTopoId = atualTopo?.medication.id ?? null;
+    const atualTopoQtd = atualTopo?.quantity ?? 0;
+    const anterior = ultimoEstadoListaRef.current;
+
+    const itemAdicionadoOuIncrementado =
+      atualTotal > anterior.total ||
+      (atualTopoId !== null && atualTopoId !== anterior.topoId && atualTotal >= anterior.total) ||
+      (atualTopoId !== null &&
+        atualTopoId === anterior.topoId &&
+        atualTopoQtd > anterior.topoQtd);
+
+    if (!modoExclusao && itemAdicionadoOuIncrementado && listaRef.current) {
+      if (typeof listaRef.current.scrollTo === 'function') {
+        listaRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        listaRef.current.scrollTop = 0;
+      }
+    }
+
+    ultimoEstadoListaRef.current = {
+      total: atualTotal,
+      topoId: atualTopoId,
+      topoQtd: atualTopoQtd,
+    };
+  }, [itens.length, itensOrdenados, modoExclusao]);
 
   // Rolagem automática para acompanhar a seleção no modo F8
   useEffect(() => {
@@ -79,8 +164,8 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
     return val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
-  // Regra de Rolagem Automática: A partir de 12 produtos distintos (>= 12), habilita rolagem vertical
-  const deveHabilitarRolagem = itens.length >= 12;
+  // A partir do 11º produto distinto (>= 11), a área max-h-[400px] aciona a barra lateral vertical
+  const deveHabilitarRolagem = itens.length >= 11;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm flex flex-col h-full overflow-hidden select-none w-full font-sans">
@@ -155,15 +240,15 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
         </div>
       )}
 
-      {/* 2. CABEÇALHO AZUL-MARINHO FIXO DA TABELA COM COLUNAS DEDICADAS (FASE 1) */}
-      <div className="bg-[#0a448d] px-3 py-2 text-white font-bold text-[11px] sm:text-xs flex items-center justify-between shadow-xs shrink-0 select-none">
-        <div className="flex items-center gap-2.5 flex-1 min-w-0 pr-2">
+      {/* 2. CABEÇALHO AZUL-MARINHO FIXO DA TABELA COM COLUNAS DEDICADAS */}
+      <div className="bg-[#0a448d] px-3 py-1.5 text-white font-bold text-[11px] flex items-center justify-between shadow-xs shrink-0 select-none">
+        <div className="flex items-center gap-2 flex-1 min-w-0 pr-2">
           <span className="w-10 text-center uppercase tracking-wide shrink-0">ITEM</span>
           <span className="flex-1 uppercase tracking-wide">DESCRIÇÃO</span>
         </div>
         <div className="flex items-center gap-2 font-mono shrink-0">
-          <span className="w-14 text-center uppercase tracking-wide">QTD</span>
-          <span className="w-16 text-right uppercase tracking-wide">UNIT</span>
+          <span className="w-20 text-center uppercase tracking-wide">QTD</span>
+          <span className="w-14 text-right uppercase tracking-wide">UNIT</span>
           <span className="w-20 text-right uppercase tracking-wide">TOTAL</span>
           <span className="w-7 text-center"></span>
         </div>
@@ -196,20 +281,17 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
         </div>
       )}
 
-      {/* 3. LISTA DE ITENS NA SACOLA:
-          - Até 11 produtos: exibição normal sem rolagem.
-          - A partir de 12 produtos: rolagem vertical habilitada somente nesta lista.
-          - Coluna ITEM com espaço próprio (#N) evitando aperto do nome.
-          - Coluna DESCRIÇÃO com nome em negrito maiúsculo + cód. interno e EAN.
-          - Colunas QTD e TOTAL com cartões azul-claro de altura uniforme e proporção ideal.
-          - Coluna UNIT perfeitamente alinhada.
-          - Ícone de lixeira discreto em vermelho. */}
+      {/* 3. LISTA DE ITENS NA SACOLA (COMPACTA PARA 10 ITENS VISÍVEIS / SCROLL A PARTIR DO 11º):
+          - Ordem decrescente: último produto lançado sempre no topo (#N .. #1).
+          - Altura máxima calibrada em max-h-[400px] (~10 linhas de ~38px–40px).
+          - Scrollbar customizada visível (slate-400 / slate-100) acionada automaticamente a partir do 11º item. */}
       <div
-        className={`flex-1 min-h-0 p-2 sm:p-2.5 space-y-1.5 divide-y divide-slate-100 ${
-          deveHabilitarRolagem ? 'overflow-y-auto scrollbar-thin scrollbar-thumb-blue-200' : 'overflow-hidden'
-        }`}
+        ref={listaRef}
+        data-rolagem-ativa={deveHabilitarRolagem ? 'true' : 'false'}
+        style={{ overflowY: 'auto' }}
+        className="flex-1 min-h-0 max-h-[400px] px-2 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-400 scrollbar-track-slate-100"
       >
-        {itens.length === 0 ? (
+        {itensOrdenados.length === 0 ? (
           <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center text-slate-400 p-4">
             <ShoppingCart className="w-12 h-12 text-slate-300 mb-2 stroke-[1.5]" />
             <p className="font-bold text-sm text-slate-600">A sacola está vazia</p>
@@ -218,131 +300,130 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
             </p>
           </div>
         ) : (
-          itens.map((item, idx) => {
-            const isFocadoExclusao = modoExclusao && indiceItemExclusao === idx;
-            const numeroExibicao = item.numeroSequencial ?? (itens.length - idx);
+          itensOrdenados.map(({ item, indiceOriginal, numeroExibicao }) => {
+            const isFocadoExclusao = modoExclusao && indiceItemExclusao === indiceOriginal;
 
             return (
               <div
-                key={`${item.medication.id}-${idx}`}
-                ref={el => (itemRefs.current[idx] = el)}
+                key={`${item.medication.id}-${numeroExibicao}-${indiceOriginal}`}
+                ref={el => (itemRefs.current[indiceOriginal] = el)}
                 onClick={() => {
                   if (modoExclusao) {
-                    aoSelecionarIndiceExclusao?.(idx);
+                    aoSelecionarIndiceExclusao?.(indiceOriginal);
                   }
                 }}
-                className={`pt-1.5 first:pt-0 rounded-lg transition-all ${
-                  isFocadoExclusao
-                    ? 'p-1.5 bg-red-50/90 border border-red-500 shadow-2xs ring-1 ring-red-200'
-                    : modoExclusao
-                    ? 'p-1 hover:bg-slate-50 cursor-pointer border border-transparent'
-                    : 'p-1 hover:bg-slate-50/70'
-                }`}
+                className={`py-1.5 px-1 rounded-lg transition-colors shadow-[inset_0_-1px_0_0_#f1f5f9] last:shadow-none ${isFocadoExclusao
+                  ? 'bg-red-50/90 border border-red-500 shadow-2xs ring-1 ring-red-200'
+                  : modoExclusao
+                    ? 'hover:bg-slate-50 cursor-pointer border border-transparent'
+                    : 'hover:bg-slate-50/80'
+                  }`}
               >
-                <div className="flex items-center justify-between gap-1 leading-tight">
-                  {/* Coluna ITEM + Coluna DESCRIÇÃO */}
-                  <div className="flex items-start gap-2.5 flex-1 min-w-0 pr-2">
-                    {/* Espaço próprio para identificação numérica do ITEM */}
+                <div className="flex items-center justify-between gap-1.5">
+                  {/* Coluna ITEM + Coluna DESCRIÇÃO compacta em 1 linha de título + 1 linha de metadados */}
+                  <div className="flex items-center gap-2 flex-1 min-w-0 pr-1">
                     <span
-                      className={`w-10 text-center text-[11px] font-mono font-bold px-1 py-0.5 rounded-md shrink-0 mt-0.5 ${
-                        isFocadoExclusao
-                          ? 'bg-red-600 text-white'
-                          : 'bg-[#e8f1fc] text-[#0a4b9c] border border-blue-200/50'
-                      }`}
+                      className={`w-10 text-center text-[11px] font-mono font-bold px-2 py-0.5 rounded-md shrink-0 leading-none ${isFocadoExclusao
+                        ? 'bg-red-600 text-white'
+                        : 'bg-[#e8f1fc] text-[#0a4b9c] border border-blue-200/50'
+                        }`}
                     >
                       #{numeroExibicao}
                     </span>
 
-                    {/* Espaço amplo para a DESCRIÇÃO */}
                     <div className="flex-1 min-w-0">
                       <h4
-                        className="font-bold text-xs sm:text-[13px] text-slate-900 leading-snug break-words uppercase"
+                        className="text-xs font-bold uppercase leading-tight truncate text-slate-900"
                         title={item.medication.descricao}
                       >
                         {item.medication.descricao}
                       </h4>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono mt-0.5 leading-none">
-                        <span>Cód. interno: <strong className="text-slate-600 font-semibold">{item.medication.codigoInterno}</strong></span>
-                        <span>|</span>
-                        <span>EAN: <strong className="text-slate-600 font-semibold">{item.medication.ean}</strong></span>
+                      <div className="text-[10px] text-slate-500 font-mono leading-none truncate">
+                        Cód. interno: <strong className="text-slate-600 font-semibold">{item.medication.codigoInterno}</strong> | EAN: <strong className="text-slate-600 font-semibold">{item.medication.ean}</strong>
                       </div>
                     </div>
                   </div>
 
-                  {/* Lado Direito: QTD, UNIT, TOTAL, AÇÃO */}
+                  {/* Lado Direito: QTD (- / input / +), UNIT, TOTAL, AÇÃO */}
                   <div className="flex items-center gap-2 font-mono shrink-0">
-                    {/* QTD: Campo interativo com digitação direta e botões de incremento/decremento conforme Imagem 2 */}
-                    <div className="w-14 relative flex items-center shrink-0">
+                    {/* QTD compacta inline (- / input / +) */}
+                    <div className="w-20 h-6 bg-white border border-slate-300 rounded-md flex items-center overflow-hidden shrink-0 shadow-2xs">
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={e => {
+                          e.stopPropagation();
+                          aoAlterarQuantidade?.(indiceOriginal, Math.max(1, item.quantity - 1));
+                        }}
+                        disabled={item.quantity <= 1}
+                        className="w-5 h-full flex items-center justify-center text-slate-500 hover:text-[#0c5fd1] hover:bg-slate-100 border-r border-slate-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                        title="Diminuir quantidade (-1)"
+                        aria-label={`Diminuir quantidade de ${item.medication.descricao}`}
+                      >
+                        <Minus className="w-2.5 h-2.5 stroke-[2.5]" />
+                      </button>
                       <input
                         type="text"
                         inputMode="numeric"
                         pattern="[0-9]*"
                         value={item.quantity}
+                        onClick={e => e.stopPropagation()}
                         onChange={(e) => {
                           const apenasNum = e.target.value.replace(/\D/g, '');
                           if (apenasNum) {
                             const val = parseInt(apenasNum, 10);
                             if (val >= 1) {
-                              aoAlterarQuantidade?.(idx, val);
+                              aoAlterarQuantidade?.(indiceOriginal, val);
                             }
                           }
                         }}
                         onBlur={(e) => {
                           const val = parseInt(e.target.value, 10);
                           if (isNaN(val) || val < 1) {
-                            aoAlterarQuantidade?.(idx, 1);
+                            aoAlterarQuantidade?.(indiceOriginal, 1);
                           }
                         }}
-                        className="w-full h-7 bg-white text-slate-900 border border-slate-300 rounded-lg text-center font-bold font-mono text-xs sm:text-[13px] focus:outline-none focus:border-[#0c5fd1] focus:ring-1 focus:ring-blue-300 py-0.5 pl-1 pr-4 shadow-2xs transition-colors"
+                        className="w-10 h-full bg-white text-slate-900 text-center font-bold font-mono text-xs focus:outline-none focus:bg-blue-50/40"
                         title="Clique para digitar a quantidade"
                       />
-                      <div className="absolute right-1 top-0 bottom-0 flex flex-col justify-center gap-0.5 pointer-events-auto">
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          onClick={() => aoAlterarQuantidade?.(idx, item.quantity + 1)}
-                          className="text-slate-400 hover:text-[#0c5fd1] p-0.5 hover:bg-slate-100 rounded cursor-pointer leading-none"
-                          title="Aumentar (+1)"
-                        >
-                          <ChevronUp className="w-2.5 h-2.5 stroke-[2.5]" />
-                        </button>
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          onClick={() => aoAlterarQuantidade?.(idx, Math.max(1, item.quantity - 1))}
-                          disabled={item.quantity <= 1}
-                          className="text-slate-400 hover:text-[#0c5fd1] p-0.5 hover:bg-slate-100 rounded cursor-pointer leading-none disabled:opacity-25 disabled:cursor-not-allowed"
-                          title="Diminuir (-1)"
-                        >
-                          <ChevronDown className="w-2.5 h-2.5 stroke-[2.5]" />
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={e => {
+                          e.stopPropagation();
+                          aoAlterarQuantidade?.(indiceOriginal, item.quantity + 1);
+                        }}
+                        className="w-5 h-full flex items-center justify-center text-slate-500 hover:text-[#0c5fd1] hover:bg-slate-100 border-l border-slate-200 cursor-pointer transition-colors"
+                        title="Aumentar quantidade (+1)"
+                        aria-label={`Aumentar quantidade de ${item.medication.descricao}`}
+                      >
+                        <Plus className="w-2.5 h-2.5 stroke-[2.5]" />
+                      </button>
                     </div>
 
-                    {/* UNIT: Alinhado verticalmente abaixo do cabeçalho UNIT */}
-                    <span className="w-16 text-right text-slate-700 font-bold text-xs sm:text-[13px]">
+                    {/* UNIT */}
+                    <span className="w-14 text-right text-slate-700 font-semibold text-xs">
                       {formatPriceNum(item.unitPrice)}
                     </span>
 
-                    {/* TOTAL: Cartão azul-claro com proporção e altura uniforme */}
-                    <span className="w-20 text-right bg-[#e8f1fc] text-[#0a2540] border border-blue-200/60 font-black text-xs sm:text-sm py-1 px-2 rounded-lg shadow-2xs">
+                    {/* TOTAL */}
+                    <span className="w-20 text-right bg-[#e8f1fc] text-[#0a2540] border border-blue-200/60 text-xs font-bold py-1 px-2 rounded-md shadow-2xs leading-none">
                       {formatPriceNum(item.subtotal)}
                     </span>
 
-                    {/* AÇÃO: Lixeira discreta em vermelho */}
+                    {/* AÇÃO: Lixeira compacta em vermelho */}
                     <button
                       type="button"
                       onClick={e => {
                         e.stopPropagation();
                         if (aoConfirmarExclusaoItem) {
-                          aoConfirmarExclusaoItem(idx);
+                          aoConfirmarExclusaoItem(indiceOriginal);
                         }
                       }}
-                      className={`w-7 p-1.5 rounded-lg transition-colors shrink-0 cursor-pointer flex justify-center items-center ${
-                        isFocadoExclusao
-                          ? 'text-red-700 bg-red-100 hover:bg-red-200 font-bold'
-                          : 'text-red-500 hover:text-red-700 bg-red-50/50 hover:bg-red-100 border border-red-100/60'
-                      }`}
+                      className={`w-7 h-7 rounded-lg transition-colors shrink-0 cursor-pointer flex justify-center items-center ${isFocadoExclusao
+                        ? 'text-red-700 bg-red-100 hover:bg-red-200 font-bold'
+                        : 'text-red-500 hover:text-red-700 bg-red-50/50 hover:bg-red-100 border border-red-100/60'
+                        }`}
                       title="Cancelar item (F8)"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -365,11 +446,10 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
         )}
       </div>
 
-      {/* 4. RODAPÉ FIXO DA SACOLA (FASE 2):
+      {/* 4. RODAPÉ FIXO DA SACOLA:
           - Única faixa horizontal azul-marinho: ITENS: X | VOLUMES: Y | TOTAL: R$ Z
-          - Botões F2 (Salvar em Azul) e F3 (Imprimir em Verde)
           - 100% fixo sem se deslocar durante a rolagem de itens. */}
-      <div className="p-3 bg-white border-t border-slate-200/80 space-y-2.5 shrink-0 select-none">
+      <div className="mt-auto p-3 bg-white border-t border-slate-200/80 shrink-0 select-none">
         {/* Faixa Única Horizontal Azul-Marinho de Resumo (Exata à Imagem 1) */}
         <div className="bg-[#0a448d] rounded-xl p-2.5 px-4 text-white flex items-center justify-between shadow-md">
           {/* ITENS */}
@@ -399,43 +479,6 @@ export const AttendanceCart: React.FC<AttendanceCartProps> = ({
               TOTAL: <strong className="text-white font-black italic tracking-tight font-sans text-base sm:text-lg ml-1">{formatBRL(totais.totalLiquido)}</strong>
             </span>
           </div>
-        </div>
-
-        {/* Botões Principais: SALVAR PRÉ-VENDA (F2) e IMPRIMIR PRÉ-VENDA (F3) */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            type="button"
-            onClick={aoSalvarPreVenda}
-            disabled={itens.length === 0}
-            className={`py-3 px-3 rounded-xl font-black text-xs sm:text-sm text-center shadow-md transition-all flex items-center justify-center gap-2 ${
-              itens.length === 0
-                ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
-                : 'bg-[#0c5fd1] hover:bg-[#0a4ea8] text-white cursor-pointer active:scale-98 shadow-blue-200/50'
-            }`}
-            title={
-              preVendaEmEdicao
-                ? `Atualizar alterações na pré-venda ${preVendaEmEdicao.code} (F2)`
-                : 'Salvar pré-venda e gerar comanda (F2)'
-            }
-          >
-            <FileText className="w-4 h-4 text-white shrink-0" />
-            <span>{preVendaEmEdicao ? 'ATUALIZAR PRÉ-VENDA (F2)' : 'SALVAR PRÉ-VENDA (F2)'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={aoImprimirPreVenda}
-            disabled={itens.length === 0 && !temUltimaPreVenda}
-            className={`py-3 px-3 rounded-xl font-black text-xs sm:text-sm text-center shadow-md transition-all flex items-center justify-center gap-2 ${
-              itens.length === 0 && !temUltimaPreVenda
-                ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
-                : 'bg-[#128a43] hover:bg-[#0e7036] text-white cursor-pointer active:scale-98 shadow-emerald-200/50'
-            }`}
-            title="Imprimir pré-venda salva (F3)"
-          >
-            <Printer className="w-4 h-4 text-white shrink-0" />
-            <span>IMPRIMIR PRÉ-VENDA (F3)</span>
-          </button>
         </div>
       </div>
     </div>

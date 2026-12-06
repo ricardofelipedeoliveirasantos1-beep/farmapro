@@ -37,6 +37,20 @@ export interface CargoAtual {
   papelEmpresa: 'PROPRIETARIO' | 'ADMINISTRADOR' | 'COLABORADOR';
 }
 
+export interface OperadorEstacao {
+  id: string;
+  nome: string;
+  matricula: string;
+  cargo: string;
+  cargoNome?: string;
+  papelEmpresa: 'PROPRIETARIO' | 'ADMINISTRADOR' | 'COLABORADOR';
+  nivelAcesso: 'ADMIN' | 'GERENTE' | 'FARMACEUTICO' | 'OPERADOR_CAIXA' | 'ATENDENTE';
+  filialId?: string;
+  filialNome: string;
+  filialCodigo: string;
+  estacao?: 'CAIXA' | 'BALCAO';
+}
+
 interface SessaoOperacionalStorage {
   token: string;
   usuario: UsuarioAuth;
@@ -49,8 +63,9 @@ interface SessaoOperacionalStorage {
 
 const CHAVE_SESSAO_STORAGE = 'farmapro_sessao_operacional';
 
-interface AuthContextType {
+export interface AuthContextType {
   usuario: UsuarioAuth | null;
+  operadorEstacao: OperadorEstacao | null;
   token: string | null;
   tenant: ContextoTenant | null;
   empresaAtiva: EmpresaDisponivel | null;
@@ -58,6 +73,7 @@ interface AuthContextType {
   empresasDisponiveis: EmpresaDisponivel[];
   cargoAtual: CargoAtual | null;
   permissoesEfetivas: string[];
+  estacaoAutenticada: 'CAIXA' | 'BALCAO' | null;
   origemPin: boolean;
   autenticado: boolean;
   carregando: boolean;
@@ -66,13 +82,17 @@ interface AuthContextType {
   loginPin: (pin: string, usuarioId: string, identificadorHardware: string) => Promise<boolean>;
   setSessaoOperacional: (dados: {
     estacao: 'CAIXA' | 'BALCAO';
+    escopo?: 'ESTACAO' | 'PORTAL';
     accessToken?: string;
-    usuario: { id: string; nome: string; email?: string; cpf?: string; matricula?: string; cargoNome?: string };
-    filial: { id: string; nome: string };
-    empresa?: { id: string; nomeFantasia?: string };
+    papelEmpresa?: 'PROPRIETARIO' | 'ADMINISTRADOR' | 'COLABORADOR';
+    nivelAcesso?: 'ADMIN' | 'GERENTE' | 'FARMACEUTICO' | 'OPERADOR_CAIXA' | 'ATENDENTE';
+    usuario: { id: string; nome: string; email?: string; cpf?: string; matricula?: string; cargo?: string; cargoNome?: string };
+    filial: { id: string; nome: string; codigoFilial?: string };
+    empresa?: { id: string; nomeFantasia?: string; cnpj?: string };
     permissoes?: string[];
   }) => void;
   selecionarContexto: (empresaId: string, filialId: string) => Promise<boolean>;
+  bloquearEstacao: (restaurarPortal?: boolean) => void;
   trocarUsuario: () => void;
   logout: () => void;
   temPermissao: (permissaoId: string) => boolean;
@@ -80,44 +100,33 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Dados Fictícios de Empresas
-const EMPRESAS_DEMO: EmpresaDisponivel[] = [
-  {
-    id: '11111111-1111-4111-a111-111111111111',
-    razaoSocial: 'FarmaPro Farmácia Matriz Ltda',
-    nomeFantasia: 'Farmácia FarmaPro — Matriz Centro',
-    cnpj: '11.222.333/0001-44',
-    papelEmpresa: 'PROPRIETARIO',
-    filiais: [
-      {
-        id: '11111111-aaaa-4111-a111-aaaaaaaaaaaa',
-        codigoFilial: 'FIL-01',
-        nome: 'Unidade 01 — Centro (Matriz)',
-        eMatriz: true,
-        cargoNome: 'Atendente de Balcão',
-      },
-      {
-        id: '11111111-aaaa-4111-a111-bbbbbbbbbbbb',
-        codigoFilial: 'FIL-02',
-        nome: 'Unidade 02 — Bairro Sul',
-        eMatriz: false,
-        cargoNome: 'Atendente de Balcão',
-      },
-    ],
-  },
-];
+// Dados Fictícios de Empresas — EXCLUÍDOS em produção.
+// O frontend NÃO mais injeta EMPRESAS_DEMO nem EMPRESA_PADRAO automaticamente.
+// A inicialização aguarda a resposta da API GET /api/auth/primeiro-acesso-status.
 
-const EMPRESA_PADRAO = EMPRESAS_DEMO[0]!;
-const FILIAL_PADRAO = EMPRESA_PADRAO.filiais[0]!;
+// Identifica rotas de estação operacional (/pdv, /caixa, /balcao) onde NUNCA há reaproveitamento automático de sessão
+const ehRotaEstacao = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  const path = (window.location?.pathname || '').toLowerCase();
+  return (
+    path.startsWith('/balcao') ||
+    path.startsWith('/pdv') ||
+    path.startsWith('/caixa')
+  );
+};
 
-// Leitura inicial segura do LocalStorage (Sessão persistente)
-const obterSessaoSalva = (): SessaoOperacionalStorage | null => {
+// Leitura segura da sessão do Portal Admin (jamais utilizada para liberar acesso direto em F2/F3)
+const obterSessaoPortalSalva = (): SessaoOperacionalStorage | null => {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(CHAVE_SESSAO_STORAGE);
     if (!raw) return null;
     const sessao: SessaoOperacionalStorage = JSON.parse(raw);
-    if (!sessao || !sessao.expiraEm || Date.now() > sessao.expiraEm) {
+    if (
+      !sessao ||
+      !sessao.expiraEm ||
+      Date.now() > sessao.expiraEm
+    ) {
       localStorage.removeItem(CHAVE_SESSAO_STORAGE);
       return null;
     }
@@ -128,40 +137,92 @@ const obterSessaoSalva = (): SessaoOperacionalStorage | null => {
 };
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const sessaoInicial = obterSessaoSalva();
+  const estaEmRotaEstacao = ehRotaEstacao();
+  const sessaoPortalSalva = obterSessaoPortalSalva();
+
+  // Em abertura de estação (/balcao ou /pdv), limpa qualquer vestígio residual de sessionStorage imediatamente
+  if (typeof window !== 'undefined' && estaEmRotaEstacao) {
+    try {
+      sessionStorage.removeItem(CHAVE_SESSAO_STORAGE);
+      sessionStorage.removeItem('farmapro_estacao_isolada');
+      sessionStorage.removeItem('farmapro_estacao_desconectada');
+    } catch {
+      // Ignora indisponibilidade de sessionStorage
+    }
+  }
+
+  // Se estiver em rota de estação (/pdv ou /balcao), o operador começa SEMPRE bloqueado (null em memória)
+  const sessaoInicial = estaEmRotaEstacao ? null : sessaoPortalSalva;
 
   const [usuario, setUsuario] = useState<UsuarioAuth | null>(() => sessaoInicial?.usuario || null);
   const [token, setToken] = useState<string | null>(() => sessaoInicial?.token || null);
   const [tenant, setTenant] = useState<ContextoTenant | null>(() => {
-    if (sessaoInicial) {
+    if (sessaoInicial && sessaoInicial.empresa?.id) {
       return {
-        empresaId: sessaoInicial.empresa?.id || EMPRESA_PADRAO.id,
+        empresaId: sessaoInicial.empresa.id,
         filialId: sessaoInicial.filial.id,
         usuarioId: sessaoInicial.usuario.id,
       };
     }
     return null;
   });
-  const [empresaAtiva, setEmpresaAtiva] = useState<EmpresaDisponivel | null>(() => sessaoInicial?.empresa || EMPRESA_PADRAO);
-  const [filialAtiva, setFilialAtiva] = useState<FilialDisponivel | null>(() => sessaoInicial?.filial || FILIAL_PADRAO);
-  const [empresasDisponiveis] = useState<EmpresaDisponivel[]>(EMPRESAS_DEMO);
+  const [empresaAtiva, setEmpresaAtiva] = useState<EmpresaDisponivel | null>(() => {
+    const fonteEmp = sessaoInicial?.empresa || sessaoPortalSalva?.empresa;
+    return fonteEmp?.id ? fonteEmp : null;
+  });
+  const [filialAtiva, setFilialAtiva] = useState<FilialDisponivel | null>(() => {
+    const fonteFil = sessaoInicial?.filial || sessaoPortalSalva?.filial;
+    return fonteFil?.id ? fonteFil : null;
+  });
+  const empresasDisponiveis = empresaAtiva ? [empresaAtiva] : [];
   const [cargoAtual, setCargoAtual] = useState<CargoAtual | null>(() => sessaoInicial?.cargoAtual || null);
   const [permissoesEfetivas, setPermissoesEfetivas] = useState<string[]>(() => sessaoInicial?.permissoes || []);
+  // Memória estritamente volátil: somente autenticando matrícula + 6 dígitos na aba atual libera Caixa (F2) ou Balcão (F3)
+  const [estacaoAutenticada, setEstacaoAutenticada] = useState<'CAIXA' | 'BALCAO' | null>(null);
+  const [operadorEstacao, setOperadorEstacao] = useState<OperadorEstacao | null>(null);
   const [origemPin, setOrigemPin] = useState<boolean>(true);
   const [carregando, setCarregando] = useState<boolean>(false);
   const [erroAuth, setErroAuth] = useState<string | null>(null);
 
-  // Sincroniza e renova token assinado JWT válido com a API caso o atual seja ausente, transitório ou expirado
+  // Limpa operador volátil ao montar qualquer rota de estação (/balcao, /pdv, /caixa)
   useEffect(() => {
-    if (!token || token.startsWith('jwt_operacional_') || PreVendasApiService.isTokenExpirado(token)) {
-      const mat = usuario?.matricula || '01';
-      void PreVendasApiService.obterTokenOperacionalValido(mat).then((novoToken) => {
-        if (novoToken) {
-          setToken(novoToken);
-        }
-      });
+    if (ehRotaEstacao()) {
+      PreVendasApiService.limparConfiguracaoDeSessao();
+      setOperadorEstacao(null);
+      setEstacaoAutenticada(null);
     }
-  }, [token, usuario?.matricula]);
+  }, []);
+
+  // Destrói qualquer estado volátil de estação ao fechar aba ou recarregar página (F5 / Ctrl+R)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleDescarregarEstacao = () => {
+      PreVendasApiService.limparConfiguracaoDeSessao();
+      setOperadorEstacao(null);
+      setEstacaoAutenticada(null);
+      if (ehRotaEstacao()) {
+        setUsuario(null);
+        setToken(null);
+        setTenant(null);
+        setCargoAtual(null);
+        setPermissoesEfetivas([]);
+        setOrigemPin(false);
+      }
+      try {
+        sessionStorage.removeItem(CHAVE_SESSAO_STORAGE);
+        sessionStorage.removeItem('farmapro_estacao_isolada');
+        sessionStorage.removeItem('farmapro_estacao_desconectada');
+      } catch {
+        // Ignora erro de storage ao descarregar
+      }
+    };
+    window.addEventListener('beforeunload', handleDescarregarEstacao);
+    window.addEventListener('pagehide', handleDescarregarEstacao);
+    return () => {
+      window.removeEventListener('beforeunload', handleDescarregarEstacao);
+      window.removeEventListener('pagehide', handleDescarregarEstacao);
+    };
+  }, []);
 
   // Escuta atualizações de token emitidas pelo PreVendasApiService
   useEffect(() => {
@@ -180,27 +241,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return undefined;
   }, []);
 
-  // Define sessão operacional (Matrícula + Senha) com persistência segura
+  // Define sessão operacional (Portal ou Estação volátil em memória sem gravação de storage)
   const setSessaoOperacional = (dados: {
     estacao: 'CAIXA' | 'BALCAO';
+    escopo?: 'ESTACAO' | 'PORTAL';
     accessToken?: string;
-    usuario: { id: string; nome: string; email?: string; cpf?: string; matricula?: string; cargoNome?: string };
-    filial: { id: string; nome: string };
-    empresa?: { id: string; nomeFantasia?: string };
+    papelEmpresa?: 'PROPRIETARIO' | 'ADMINISTRADOR' | 'COLABORADOR';
+    nivelAcesso?: 'ADMIN' | 'GERENTE' | 'FARMACEUTICO' | 'OPERADOR_CAIXA' | 'ATENDENTE';
+    usuario: { id: string; nome: string; email?: string; cpf?: string; matricula?: string; cargo?: string; cargoNome?: string };
+    filial: { id: string; nome: string; codigoFilial?: string };
+    empresa?: { id: string; nomeFantasia?: string; cnpj?: string };
     permissoes?: string[];
   }) => {
-    const matSegura = dados.usuario.matricula || 'OP-101';
+    const matSegura = String(dados.usuario.matricula ?? '').trim() || 'OP-101';
     let tokenGerado = dados.accessToken;
     if (!tokenGerado) {
+      const env = (import.meta as unknown as { env?: Record<string, unknown> }).env;
       const permiteDemo = Boolean(
-        (import.meta as any).env?.DEV &&
-        (import.meta as any).env?.VITE_ALLOW_DEMO_AUTH === 'true'
+        env?.DEV &&
+        env?.VITE_ALLOW_DEMO_AUTH === 'true'
       );
       if (!permiteDemo) {
         throw new Error('Não é permitido estabelecer sessão operacional sem token de acesso válido da API.');
       }
       tokenGerado = `jwt_operacional_${Date.now()}`;
     }
+
+    const perms = dados.permissoes && dados.permissoes.length > 0
+      ? dados.permissoes
+      : dados.estacao === 'CAIXA'
+      ? ['pdv:acesso', 'pdv:vender', 'pdv:fechar_caixa']
+      : ['balcao:consultar', 'balcao:acesso', 'pre_venda:criar', 'pdv:acesso'];
+
+    const ehPerfilAdmin =
+      dados.papelEmpresa === 'PROPRIETARIO' ||
+      dados.papelEmpresa === 'ADMINISTRADOR' ||
+      (dados.papelEmpresa !== 'COLABORADOR' &&
+        (dados.nivelAcesso === 'ADMIN' ||
+          perms.includes('verificar_email_adm') ||
+          (perms.includes('usuarios:gerenciar') && perms.includes('cargos:gerenciar'))));
+
+    const papelInferido: 'PROPRIETARIO' | 'ADMINISTRADOR' | 'COLABORADOR' =
+      dados.papelEmpresa || (ehPerfilAdmin ? 'PROPRIETARIO' : 'COLABORADOR');
+
+    const nivelInferido: CargoAtual['nivelAcesso'] =
+      dados.nivelAcesso || (ehPerfilAdmin ? 'ADMIN' : 'ATENDENTE');
+
+    const cargoPadraoPorNivel: Record<CargoAtual['nivelAcesso'], string> = {
+      ADMIN: papelInferido === 'PROPRIETARIO' ? 'Proprietário' : 'Administrador Geral',
+      GERENTE: 'Gerente',
+      FARMACEUTICO: 'Farmacêutico',
+      OPERADOR_CAIXA: 'Operador de Caixa',
+      ATENDENTE: 'Atendente de Balcão',
+    };
+    const cargoExplicito = (dados.usuario.cargo || dados.usuario.cargoNome || '').trim();
+    const cargoOperador = cargoExplicito || cargoPadraoPorNivel[nivelInferido];
+
     const novoUsuario: UsuarioAuth = {
       id: dados.usuario.id,
       nome: dados.usuario.nome,
@@ -209,48 +305,90 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       eResponsavelTecnico: false,
       status: 'ATIVO',
       matricula: matSegura,
-      cargoNome: dados.usuario.cargoNome,
+      cargoNome: cargoOperador,
     };
 
+    const mesmaFilialAtiva = !dados.filial?.id || dados.filial.id === filialAtiva?.id;
     const novaFilial: FilialDisponivel = {
-      id: dados.filial.id,
-      codigoFilial: 'FIL-01',
-      nome: dados.filial.nome,
+      id: dados.filial?.id || filialAtiva?.id || '',
+      codigoFilial: dados.filial?.codigoFilial || (mesmaFilialAtiva ? filialAtiva?.codigoFilial : '') || '',
+      nome: dados.filial?.nome || (mesmaFilialAtiva ? filialAtiva?.nome : '') || 'Filial Ativa',
       eMatriz: true,
-      cargoNome: dados.usuario.cargoNome || 'Atendente',
+      cargoNome: cargoOperador,
     };
-
-    const perms = dados.permissoes && dados.permissoes.length > 0
-      ? dados.permissoes
-      : dados.estacao === 'CAIXA'
-      ? ['pdv:acesso', 'pdv:vender', 'pdv:fechar_caixa']
-      : ['balcao:consultar', 'balcao:acesso', 'pre_venda:criar', 'pdv:acesso'];
 
     const novoCargo: CargoAtual = {
       id: `cargo-${dados.usuario.id}`,
-      nome: dados.usuario.cargoNome || 'Atendente de Balcão',
-      nivelAcesso: 'ATENDENTE',
-      papelEmpresa: 'COLABORADOR',
+      nome: cargoOperador,
+      nivelAcesso: nivelInferido,
+      papelEmpresa: papelInferido,
+    };
+
+    const mesmaEmpresaAtiva = !dados.empresa?.id || dados.empresa.id === empresaAtiva?.id;
+    const novaEmpresa: EmpresaDisponivel = {
+      id: dados.empresa?.id || empresaAtiva?.id || '',
+      razaoSocial: dados.empresa?.nomeFantasia || (mesmaEmpresaAtiva ? empresaAtiva?.razaoSocial : undefined) || 'Farmácia FarmaPro',
+      nomeFantasia: dados.empresa?.nomeFantasia || (mesmaEmpresaAtiva ? empresaAtiva?.nomeFantasia : undefined) || 'Farmácia FarmaPro',
+      cnpj: dados.empresa?.cnpj || (mesmaEmpresaAtiva ? empresaAtiva?.cnpj : '') || '',
+      papelEmpresa: papelInferido,
+      filiais: [novaFilial],
     };
 
     setUsuario(novoUsuario);
     setToken(tokenGerado);
+    setEmpresaAtiva(novaEmpresa);
     setFilialAtiva(novaFilial);
     setPermissoesEfetivas(perms);
     setCargoAtual(novoCargo);
     setTenant({
-      empresaId: dados.empresa?.id || EMPRESA_PADRAO.id,
-      filialId: dados.filial.id,
+      empresaId: novaEmpresa.id,
+      filialId: novaFilial.id,
       usuarioId: dados.usuario.id,
     });
 
-    // Salva no LocalStorage com validade de 8 horas (sem senhas nem dados confidenciais)
+    const ehSessaoEstacao = ehRotaEstacao() || dados.escopo === 'ESTACAO';
+    if (ehSessaoEstacao) {
+      // Estação (F2 Caixa / F3 Balcão): autenticação estritamente volátil em memória da aba (ZERO localStorage/sessionStorage e ZERO merge com Portal)
+      const novoOperadorEstacao: OperadorEstacao = {
+        id: String(dados.usuario.id),
+        nome: String(dados.usuario.nome).trim(),
+        matricula: matSegura,
+        cargo: cargoOperador,
+        cargoNome: cargoOperador,
+        papelEmpresa: papelInferido,
+        nivelAcesso: nivelInferido,
+        filialId: novaFilial.id,
+        filialNome: novaFilial.nome,
+        filialCodigo: novaFilial.codigoFilial,
+        estacao: dados.estacao,
+      };
+      setOperadorEstacao(novoOperadorEstacao);
+      setEstacaoAutenticada(dados.estacao);
+      setOrigemPin(true);
+      PreVendasApiService.configurarSessao(tokenGerado);
+      if (typeof window !== 'undefined') {
+        try {
+          sessionStorage.removeItem(CHAVE_SESSAO_STORAGE);
+          sessionStorage.removeItem('farmapro_estacao_isolada');
+          sessionStorage.removeItem('farmapro_estacao_desconectada');
+        } catch {
+          // Ignora indisponibilidade de sessionStorage
+        }
+      }
+      return;
+    }
+
+    // Sessão do Portal Administrativo (desbloqueio de tela principal)
+    setOperadorEstacao(null);
+    setEstacaoAutenticada(null);
+    setOrigemPin(false);
+    PreVendasApiService.configurarSessao(tokenGerado);
     if (typeof window !== 'undefined') {
       const payload: SessaoOperacionalStorage = {
         token: tokenGerado,
         usuario: novoUsuario,
         filial: novaFilial,
-        empresa: empresaAtiva || EMPRESA_PADRAO,
+        empresa: novaEmpresa,
         permissoes: perms,
         cargoAtual: novoCargo,
         expiraEm: Date.now() + 8 * 60 * 60 * 1000,
@@ -285,8 +423,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setSessaoOperacional({
         estacao: 'BALCAO',
         usuario: u,
-        filial: FILIAL_PADRAO,
-        empresa: EMPRESA_PADRAO,
+        filial: { id: '11111111-aaaa-4111-a111-aaaaaaaaaaaa', codigoFilial: 'FIL-01', nome: 'Unidade 01 — Centro (Matriz)', eMatriz: true, cargoNome: 'Atendente de Balcão' } as FilialDisponivel,
+        empresa: { id: '', razaoSocial: 'Farmácia FarmaPro', nomeFantasia: 'Farmácia FarmaPro', cnpj: '', papelEmpresa: 'COLABORADOR', filiais: [] } as EmpresaDisponivel,
       });
 
       return true;
@@ -299,25 +437,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const loginPin = async (pin: string, _usuarioId: string, _identificadorHardware: string): Promise<boolean> => {
+  const loginPin = async (pin: string, usuarioId: string, identificadorHardware: string): Promise<boolean> => {
     setCarregando(true);
     setErroAuth(null);
     try {
       if (!/^\d{6}$/.test(pin)) {
         throw new Error('O PIN deve conter exatamente 6 dígitos numéricos.');
       }
+
+      const urlPin = PreVendasApiService.construirUrl('/auth/login-pin');
+      const res = await fetch(urlPin, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, usuarioId, identificadorHardware }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.sucesso || !json?.dados) {
+        throw new Error(json?.mensagem || 'PIN incorreto ou operador não autorizado.');
+      }
+
+      const dadosPin = json.dados;
+      const filialFallback =
+        filialAtiva && (!dadosPin.filialId || filialAtiva.id === dadosPin.filialId)
+          ? filialAtiva
+          : { id: dadosPin.filialId || '', nome: 'Filial Ativa', codigoFilial: '' };
+      const empresaFallback =
+        empresaAtiva && (!dadosPin.empresaId || empresaAtiva.id === dadosPin.empresaId)
+          ? { id: empresaAtiva.id, nomeFantasia: empresaAtiva.nomeFantasia, cnpj: empresaAtiva.cnpj }
+          : dadosPin.empresaId
+            ? { id: dadosPin.empresaId }
+            : undefined;
       setSessaoOperacional({
-        estacao: 'BALCAO',
-        usuario: {
-          id: '10000000-0000-4000-8000-000000000002',
-          nome: 'Mariana Atendente',
-          email: 'mariana.atendente@farmapro.demo',
-          cpf: '234.567.890-12',
-          matricula: 'BC-002',
-          cargoNome: 'Atendente de Balcão',
-        },
-        filial: FILIAL_PADRAO,
-        empresa: EMPRESA_PADRAO,
+        estacao: dadosPin.estacao === 'CAIXA' ? 'CAIXA' : 'BALCAO',
+        escopo: 'ESTACAO',
+        accessToken: dadosPin.accessToken,
+        papelEmpresa: dadosPin.papelEmpresa,
+        nivelAcesso: dadosPin.nivelAcesso,
+        usuario: dadosPin.usuario,
+        filial: dadosPin.filial || filialFallback,
+        empresa: dadosPin.empresa || empresaFallback,
+        permissoes: dadosPin.permissoes,
       });
       return true;
     } catch (err: unknown) {
@@ -357,7 +516,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = () => {
     if (typeof window !== 'undefined') {
       localStorage.removeItem(CHAVE_SESSAO_STORAGE);
+      localStorage.removeItem('farmapro_auth_token');
+      sessionStorage.removeItem('farmapro_verificacao_pendente');
+      sessionStorage.clear();
     }
+    PreVendasApiService.limparConfiguracaoDeSessao();
     setUsuario(null);
     setToken(null);
     setTenant(null);
@@ -365,10 +528,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setFilialAtiva(null);
     setCargoAtual(null);
     setPermissoesEfetivas([]);
+    setEstacaoAutenticada(null);
+    setOperadorEstacao(null);
     setOrigemPin(false);
   };
 
+  const bloquearEstacao = (restaurarPortal = false) => {
+    PreVendasApiService.limparConfiguracaoDeSessao();
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem(CHAVE_SESSAO_STORAGE);
+        sessionStorage.removeItem('farmapro_estacao_isolada');
+        sessionStorage.removeItem('farmapro_estacao_desconectada');
+      } catch {
+        // Ignora indisponibilidade de sessionStorage
+      }
+    }
+    setEstacaoAutenticada(null);
+    setOperadorEstacao(null);
+    setOrigemPin(false);
+
+    if (restaurarPortal) {
+      const portal = obterSessaoPortalSalva();
+      if (portal) {
+        PreVendasApiService.configurarSessao(portal.token);
+        setUsuario(portal.usuario);
+        setToken(portal.token);
+        setEmpresaAtiva(portal.empresa || null);
+        setFilialAtiva(portal.filial);
+        setCargoAtual(portal.cargoAtual || null);
+        setPermissoesEfetivas(portal.permissoes || []);
+        setTenant(
+          portal.empresa?.id
+            ? {
+                empresaId: portal.empresa.id,
+                filialId: portal.filial.id,
+                usuarioId: portal.usuario.id,
+              }
+            : null,
+        );
+        return;
+      }
+    }
+
+    setUsuario(null);
+    setToken(null);
+    setTenant(null);
+    setCargoAtual(null);
+    setPermissoesEfetivas([]);
+    // Mantém empresaAtiva/filialAtiva em memória para reautenticação na estação
+  };
+
   const trocarUsuario = () => {
+    if (ehRotaEstacao() || estacaoAutenticada !== null) {
+      bloquearEstacao(false);
+      return;
+    }
     logout();
   };
 
@@ -381,6 +596,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         usuario,
+        operadorEstacao,
         token,
         tenant,
         empresaAtiva,
@@ -388,6 +604,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         empresasDisponiveis,
         cargoAtual,
         permissoesEfetivas,
+        estacaoAutenticada,
         origemPin,
         autenticado: !!token && !!usuario,
         carregando,
@@ -396,6 +613,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginPin,
         setSessaoOperacional,
         selecionarContexto,
+        bloquearEstacao,
         trocarUsuario,
         logout,
         temPermissao,

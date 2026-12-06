@@ -5,38 +5,52 @@ import {
   Store,
   User,
   ChevronDown,
-  Menu,
   ClipboardList,
   Maximize2,
   Minimize2,
   HelpCircle,
+  Lock,
 } from 'lucide-react';
-import { PainelVendaMenu, OpcaoMenuPainelVenda } from './PainelVendaMenu.js';
+import { OpcaoMenuPainelVenda } from './PainelVendaMenu.js';
+import { alternarTelaCheiaExclusivaF11 } from '../../utils/telaCheia.js';
+import { OperadorEstacao, useAuth } from '../../contexts/AuthContext.js';
 
 interface PainelVendaHeaderProps {
-  operadorNome: string;
+  operadorEstacao?: OperadorEstacao | null;
+  operadorNome?: string;
   filialNome: string;
   contadorPreVendas: number;
   abaAtiva: string;
   aoSelecionarOpcaoMenu: (opcao: OpcaoMenuPainelVenda) => void;
   aoAbrirAtalhos?: () => void;
   aoTrocarUsuario?: () => void;
+  aoBloquearEstacao?: () => void;
   aoSair?: () => void;
 }
 
 export const PainelVendaHeader: React.FC<PainelVendaHeaderProps> = ({
-  operadorNome,
+  operadorEstacao: operadorEstacaoProp,
+  operadorNome: _operadorNome,
   filialNome,
-  contadorPreVendas,
-  abaAtiva,
-  aoSelecionarOpcaoMenu,
+  contadorPreVendas: _contadorPreVendas,
+  abaAtiva: _abaAtiva,
+  aoSelecionarOpcaoMenu: _aoSelecionarOpcaoMenu,
   aoAbrirAtalhos,
   aoTrocarUsuario,
-  aoSair,
+  aoBloquearEstacao,
+  aoSair: _aoSair,
 }) => {
+  let operadorEstacaoContexto: OperadorEstacao | null = null;
+  try {
+    operadorEstacaoContexto = useAuth().operadorEstacao;
+  } catch {
+    operadorEstacaoContexto = null;
+  }
+  const operadorEstacao =
+    operadorEstacaoProp !== undefined ? operadorEstacaoProp : operadorEstacaoContexto;
+
   const [dataAtual, setDataAtual] = useState<string>('');
   const [horaAtual, setHoraAtual] = useState<string>('');
-  const [menuAberto, setMenuAberto] = useState<boolean>(false);
   const [menuUsuarioAberto, setMenuUsuarioAberto] = useState<boolean>(false);
   const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
 
@@ -74,138 +88,126 @@ export const PainelVendaHeader: React.FC<PainelVendaHeaderProps> = ({
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
   }, []);
 
-  // Alternância de Tela Cheia
+  // Alternância de Tela Cheia exclusiva via helper unificado F11
   const toggleFullScreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement
-        .requestFullscreen()
-        .then(() => setIsFullScreen(true))
-        .catch(() => {});
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen()
-          .then(() => setIsFullScreen(false))
-          .catch(() => {});
-      }
-    }
+    void alternarTelaCheiaExclusivaF11();
   };
 
-  const handleOpcaoMenu = (opcao: OpcaoMenuPainelVenda) => {
-    if (opcao === 'sair') {
-      if (aoSair) aoSair();
-    } else {
-      aoSelecionarOpcaoMenu(opcao);
-    }
-  };
-
-  // Extrai o primeiro nome do operador ou usa o nome amigável
-  const primeiroNome = operadorNome ? operadorNome.split(' ')[0] : 'Operador';
+  const nomeOperadorExibido = operadorEstacao?.nome?.trim() || 'Operador não identificado';
+  const matriculaOperadorExibida = operadorEstacao?.matricula?.trim() || '';
+  const funcaoOperadorExibida =
+    operadorEstacao?.cargo?.trim() ||
+    operadorEstacao?.cargoNome?.trim() ||
+    operadorEstacao?.nivelAcesso ||
+    '';
+  const filialExibida = operadorEstacao?.filialNome
+    ? operadorEstacao.filialCodigo
+      ? `${operadorEstacao.filialNome} (${operadorEstacao.filialCodigo})`
+      : operadorEstacao.filialNome
+    : filialNome || 'Filial não identificada';
 
   return (
-    <header className="relative z-40 bg-gradient-to-r from-[#0a1e38] via-[#0f2d59] to-[#0a1e38] text-white px-3 sm:px-5 py-2 flex items-center justify-between border-b border-blue-900/80 shadow-md select-none font-sans">
-      {/* 1. LADO ESQUERDO: LOGO FARMAPRO + DIVISOR + PAINEL DE VENDA */}
-      <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-        {/* 1. Logo FarmaPro */}
-        <div className="flex items-center gap-2">
+    <header className="relative z-40 h-14 shrink-0 bg-gradient-to-r from-[#0a1e38] via-[#0f2d59] to-[#0a1e38] text-white px-3 py-2 flex items-center justify-between gap-2 flex-nowrap border-b border-blue-900/80 shadow-md select-none font-sans">
+      {/* LADO ESQUERDO: LOGO + PAINEL DE VENDA + FILIAL */}
+      <div className="flex items-center gap-2 shrink-0 flex-nowrap">
+        <div className="h-10 flex items-center gap-2 px-2 rounded-lg shrink-0">
           <img
             src="/logo-farmapro-emblema.png"
             alt="FarmaPro Emblema"
-            className="w-7 h-7 sm:w-8 sm:h-8 object-contain drop-shadow-xs"
+            className="w-7 h-7 object-contain drop-shadow-xs"
           />
-          <span className="text-base sm:text-lg font-black tracking-tight text-white flex items-center">
+          <span className="text-sm sm:text-base font-black tracking-tight text-white whitespace-nowrap">
             FarmaPro
           </span>
         </div>
 
-        {/* Divisor vertical sutil */}
-        <div className="h-4.5 w-[1px] bg-blue-400/25 mx-0.5 sm:mx-1 hidden sm:block" />
-
-        {/* 2. Nome Painel de Venda */}
-        <div className="flex items-center gap-1.5 text-blue-100 text-xs sm:text-sm font-semibold">
+        <div className="h-10 px-3 rounded-lg bg-blue-950/60 border border-blue-500/30 flex items-center gap-1.5 text-xs font-bold text-blue-100 whitespace-nowrap shrink-0">
           <ClipboardList className="w-4 h-4 text-blue-300 shrink-0" />
           <span>Painel de Venda</span>
         </div>
-      </div>
 
-      {/* 3. CENTRO: UNIDADE 01 CENTRALIZADA NA BARRA */}
-      <div className="hidden md:flex items-center absolute left-1/2 -translate-x-1/2 pointer-events-none">
-        <div className="flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-950/60 border border-blue-500/30 text-white text-xs font-semibold shadow-inner pointer-events-auto">
-          <Store className="w-3.5 h-3.5 text-blue-300" />
-          <span>{filialNome || 'Unidade 01'}</span>
+        <div className="hidden md:flex h-10 px-3 rounded-lg bg-blue-950/60 border border-blue-500/30 items-center gap-1.5 text-xs font-semibold text-white whitespace-nowrap shrink-0">
+          <Store className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+          <span>{filialExibida}</span>
         </div>
       </div>
 
-      {/* LADO DIREITO: 4. DATA/HORA, 5. ATIVO, 6. OPERADOR, 7. TELA CHEIA, 8. ?, 9. HAMBÚRGUER */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {/* 4. Data e hora atualizadas automaticamente */}
-        <div className="hidden lg:flex items-center gap-2 px-2.5 py-1 rounded-xl bg-blue-950/50 border border-blue-500/20 text-xs text-blue-100 font-mono shadow-2xs">
-          <div className="flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 text-blue-300" />
-            <span>{dataAtual || '22/11/2026'}</span>
-          </div>
-          <span className="text-blue-400/40 font-sans">|</span>
-          <div className="flex items-center gap-1">
-            <Clock className="w-3.5 h-3.5 text-blue-300" />
-            <span>{horaAtual || '00:00:00'}</span>
-          </div>
-        </div>
-
-        {/* 5. Indicador verde acompanhado somente da palavra Ativo */}
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-400 px-1 py-0.5">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-          <span>Ativo</span>
-        </div>
-
-        {/* Separador sutil */}
-        <div className="h-4 w-[1px] bg-blue-400/20 hidden sm:block" />
-
-        {/* 6. Nome do operador conectado */}
+      {/* LADO DIREITO: OPERADOR + DATA/HORA + AÇÕES */}
+      <div className="flex items-center gap-2 shrink-0 flex-nowrap">
         <div className="relative">
           <button
             type="button"
             onClick={() => setMenuUsuarioAberto(!menuUsuarioAberto)}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-950/60 hover:bg-blue-800/50 border border-blue-600/30 text-xs font-medium text-white transition-colors cursor-pointer"
+            className="h-10 px-3 rounded-lg bg-blue-950/60 hover:bg-blue-800/50 border border-blue-500/30 flex items-center gap-1.5 text-xs font-semibold text-white whitespace-nowrap transition-colors cursor-pointer"
             title="Opções do Operador"
           >
-            <div className="w-5 h-5 rounded-full bg-blue-500/30 border border-blue-400/40 flex items-center justify-center">
-              <User className="w-3 h-3 text-blue-200" />
-            </div>
-            <span className="font-semibold">{primeiroNome}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-blue-300" />
+            <User className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+            <span className="max-w-[170px] truncate">{nomeOperadorExibido}</span>
+            {matriculaOperadorExibida && (
+              <span className="hidden sm:inline text-[10px] font-mono text-blue-200 bg-blue-900/70 px-1.5 py-0.5 rounded">
+                {matriculaOperadorExibida}
+              </span>
+            )}
+            <ChevronDown className="w-3.5 h-3.5 text-blue-300 shrink-0" />
           </button>
 
-          {/* Dropdown do Operador */}
           {menuUsuarioAberto && (
-            <div className="absolute right-0 mt-1.5 w-48 bg-[#091f3c] border border-blue-800/80 rounded-xl shadow-xl py-1.5 text-xs text-slate-200 z-50">
-              <div className="px-3 py-1.5 border-b border-blue-800/40">
-                <p className="font-bold text-white truncate">{operadorNome}</p>
-                <p className="text-[10px] text-blue-300">{filialNome}</p>
+            <div className="absolute right-0 mt-1.5 w-56 bg-[#091f3c] border border-blue-800/80 rounded-xl shadow-xl py-1.5 text-xs text-slate-200 z-50">
+              <div className="px-3 py-2 border-b border-blue-800/40 space-y-0.5">
+                <p className="font-bold text-white truncate">{nomeOperadorExibido}</p>
+                {(matriculaOperadorExibida || funcaoOperadorExibida) && (
+                  <p className="text-[10px] text-blue-200 truncate">
+                    {matriculaOperadorExibida ? `Matrícula: ${matriculaOperadorExibida}` : ''}
+                    {matriculaOperadorExibida && funcaoOperadorExibida ? ' • ' : ''}
+                    {funcaoOperadorExibida}
+                  </p>
+                )}
+                <p className="text-[10px] text-blue-300 truncate">{filialExibida}</p>
               </div>
-              {aoTrocarUsuario && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuUsuarioAberto(false);
-                    aoTrocarUsuario();
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-blue-800/40 text-blue-100 flex items-center gap-2 cursor-pointer"
-                >
-                  <User className="w-3.5 h-3.5" />
-                  <span>Trocar Operador</span>
-                </button>
+              {(aoTrocarUsuario || aoBloquearEstacao) && (
+                <>
+                  {aoTrocarUsuario && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuUsuarioAberto(false);
+                        aoTrocarUsuario();
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-blue-800/40 text-blue-100 flex items-center gap-2 cursor-pointer"
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>Trocar Operador</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuUsuarioAberto(false);
+                      (aoBloquearEstacao || aoTrocarUsuario)?.();
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-red-900/40 text-amber-200 flex items-center gap-2 cursor-pointer border-t border-blue-800/40"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Bloquear Estação</span>
+                  </button>
+                </>
               )}
             </div>
           )}
         </div>
 
-        {/* Separador sutil */}
-        <div className="h-4 w-[1px] bg-blue-400/20 hidden sm:block" />
+        <div className="hidden lg:flex h-10 px-3 rounded-lg bg-blue-950/60 border border-blue-500/30 items-center gap-2 text-xs text-blue-100 font-mono whitespace-nowrap shrink-0">
+          <Calendar className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+          <span>{dataAtual || '--/--/----'}</span>
+          <span className="text-blue-400/50 font-sans">•</span>
+          <Clock className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+          <span>{horaAtual || '--:--:--'}</span>
+        </div>
 
-        {/* 7. Ícone de tela cheia */}
         <button
           type="button"
           onClick={toggleFullScreen}
-          className="p-1.5 rounded-xl bg-blue-950/60 hover:bg-blue-800/50 border border-blue-600/30 text-blue-200 hover:text-white transition-colors cursor-pointer"
+          className="h-10 w-10 rounded-lg bg-blue-950/60 hover:bg-blue-800/50 border border-blue-500/30 text-blue-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
           title={isFullScreen ? 'Sair da Tela Cheia' : 'Modo Tela Cheia'}
           aria-label="Alternar Tela Cheia"
         >
@@ -216,44 +218,17 @@ export const PainelVendaHeader: React.FC<PainelVendaHeaderProps> = ({
           )}
         </button>
 
-        {/* 8. Ícone de interrogação (?) */}
         {aoAbrirAtalhos && (
           <button
             type="button"
             onClick={aoAbrirAtalhos}
-            className="p-1.5 rounded-xl bg-blue-950/60 hover:bg-blue-800/50 border border-blue-600/30 text-blue-200 hover:text-white transition-colors cursor-pointer"
+            className="h-10 w-10 rounded-lg bg-blue-950/60 hover:bg-blue-800/50 border border-blue-500/30 text-blue-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
             title="Atalhos do Teclado e Ajuda (F11)"
             aria-label="Atalhos do Teclado (F11)"
           >
             <HelpCircle className="w-4 h-4 text-blue-300" />
           </button>
         )}
-
-        {/* 9. Menu hambúrguer no extremo direito */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setMenuAberto(!menuAberto)}
-            className={`p-1.5 rounded-xl border transition-all cursor-pointer ${
-              menuAberto
-                ? 'bg-blue-600 border-blue-400 text-white shadow-xs'
-                : 'bg-blue-950/60 hover:bg-blue-800/50 border-blue-600/30 text-white'
-            }`}
-            aria-label="Abrir Menu do Painel de Venda"
-            title="Menu do Painel de Venda"
-          >
-            <Menu className="w-5 h-5 text-white" />
-          </button>
-
-          {/* Menu Hambúrguer Flutuante */}
-          <PainelVendaMenu
-            aberto={menuAberto}
-            aoFechar={() => setMenuAberto(false)}
-            aoSelecionarOpcao={handleOpcaoMenu}
-            contadorPreVendas={contadorPreVendas}
-            opcaoAtiva={abaAtiva}
-          />
-        </div>
       </div>
     </header>
   );

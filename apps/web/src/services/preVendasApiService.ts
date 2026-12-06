@@ -1,3 +1,4 @@
+import type { ConsultaProdutoBalcao } from '@farmapro/shared';
 import { PreVendaDemo, CartItemBalcao, CartTotals, CustomerInfo } from '../types/balcao.js';
 import { MedicamentoDemonstrativo } from './demoCatalogData.js';
 
@@ -312,9 +313,19 @@ export class PreVendasApiService {
 
   private static obterToken(tokenExplicito?: string | null): string | null {
     if (tokenExplicito) return tokenExplicito;
-    if (typeof window !== 'undefined' && window.localStorage) {
+    if (this.tokenConfigurado) return this.tokenConfigurado;
+    if (typeof window !== 'undefined') {
+      const path = (window.location?.pathname || '').toLowerCase();
+      const estaEmRotaEstacao =
+        path.startsWith('/balcao') ||
+        path.startsWith('/pdv') ||
+        path.startsWith('/caixa');
+      if (estaEmRotaEstacao) {
+        // Estações F2/F3 operam exclusivamente com o token volátil em memória da instância atual
+        return null;
+      }
       try {
-        const bruto = window.localStorage.getItem(CHAVE_SESSAO_OPERACIONAL);
+        const bruto = window.localStorage?.getItem(CHAVE_SESSAO_OPERACIONAL);
         if (bruto) {
           const sessao = JSON.parse(bruto);
           if (sessao && typeof sessao.token === 'string' && sessao.token) {
@@ -324,55 +335,17 @@ export class PreVendasApiService {
       } catch {
         // Sessão inválida: tenta o token legado abaixo.
       }
-      const legado = window.localStorage.getItem(CHAVE_TOKEN_LEGADO);
+      const legado = window.localStorage?.getItem(CHAVE_TOKEN_LEGADO);
       if (legado) return legado;
     }
     return this.tokenConfigurado;
   }
 
   /**
-   * Obtém um token operacional autenticado junto à API via /api/auth/login-operacional
-   * para o vendedor/operador de balcão (padrão matrícula '01' ou a informada).
+   * Não realiza login automático com senha padrão em produção/Supabase real.
+   * Mantido apenas como retorno nulo para exigir autenticação explícita do operador.
    */
-  static async obterTokenOperacionalValido(matricula = '01'): Promise<string | null> {
-    try {
-      const matFinal = matricula || this.ultimaMatriculaUtilizada || '01';
-      const url = this.construirUrl('/auth/login-operacional');
-      const resposta = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          matricula: matFinal,
-          senhaNumerica: '123456',
-          estacao: 'BALCAO',
-        }),
-      });
-      if (resposta.ok) {
-        const dados = await resposta.json();
-        const token = dados?.dados?.accessToken;
-        if (token && typeof token === 'string') {
-          this.tokenConfigurado = token;
-          this.ultimaMatriculaUtilizada = matFinal;
-          if (typeof window !== 'undefined' && window.localStorage) {
-            try {
-              window.localStorage.setItem(CHAVE_TOKEN_LEGADO, token);
-              const bruto = window.localStorage.getItem(CHAVE_SESSAO_OPERACIONAL);
-              if (bruto) {
-                const sessao = JSON.parse(bruto);
-                sessao.token = token;
-                window.localStorage.setItem(CHAVE_SESSAO_OPERACIONAL, JSON.stringify(sessao));
-              }
-              window.dispatchEvent(new CustomEvent('farmapro:token-atualizado', { detail: { token } }));
-            } catch {
-              // ignora erro em storage local
-            }
-          }
-          return token;
-        }
-      }
-    } catch {
-      // Ignora falha de conexão silenciosa
-    }
+  static async obterTokenOperacionalValido(_matricula?: string): Promise<string | null> {
     return null;
   }
 
@@ -635,6 +608,75 @@ export class PreVendasApiService {
               ? 'IN_EDIT'
               : 'PENDING_CASHIER',
     };
+  }
+
+  /**
+   * Converte um produto oficial do PostgreSQL (consulta do Balcão) no modelo
+   * visual utilizado pela tabela de resultados e pela sacola.
+   */
+  static mapearProdutoBalcao(produto: ConsultaProdutoBalcao): MedicamentoDemonstrativo {
+    const tipo: 'R' | 'S' | 'G' =
+      produto.tipoProduto === 'MEDICAMENTO_GENERICO'
+        ? 'G'
+        : produto.tipoProduto === 'MEDICAMENTO_SIMILAR'
+          ? 'S'
+          : 'R';
+
+    const preco = centavosParaReais(produto.precoVendaCentavos);
+    const validadeBruta = produto.loteFefo?.dataValidade || '';
+    const validade = validadeBruta
+      ? (() => {
+          const [ano, mes, dia] = validadeBruta.slice(0, 10).split('-');
+          return dia && mes && ano ? `${dia}/${mes}/${ano}` : validadeBruta;
+        })()
+      : '';
+
+    return {
+      id: obterIdNumerico(produto.id),
+      produtoId: ehUuid(produto.id) ? produto.id : undefined,
+      codigoInterno: produto.codigoBarras || produto.id.slice(0, 8) || '0000',
+      ean: produto.codigoBarras || '',
+      tipo,
+      descricao: produto.nomeComercial,
+      principioAtivo: produto.principioAtivo || produto.nomeGenerico || produto.nomeComercial,
+      laboratorio: produto.fabricante || 'Base Oficial',
+      classificacao: produto.classificacaoReceita || 'ISENTO',
+      saldo: Number(produto.estoqueTotal || 0),
+      preco,
+      pmc: preco,
+      rentabilidade: 0,
+      pbm: false,
+      farmaciaPopular: false,
+      loteProximoVencer: Boolean(
+        produto.loteFefo && produto.loteFefo.diasAteVencimento <= 30,
+      ),
+      promocao: false,
+      armazenamento: 'Balcão',
+      lote: produto.loteFefo?.numeroLote || '',
+      validade,
+    };
+  }
+
+  /**
+   * Pesquisa os produtos reais da empresa/filial autenticada no PostgreSQL
+   * (`GET /api/pre-vendas/produtos`). É a fonte oficial da tabela do Balcão.
+   */
+  static async pesquisarProdutosBalcao(
+    termo: string,
+    token?: string | null,
+  ): Promise<MedicamentoDemonstrativo[]> {
+    const chave = (termo || '').trim();
+    if (chave.length < 2) {
+      return [];
+    }
+
+    const dados = await this.requisitar<{ produtos: ConsultaProdutoBalcao[] }>(
+      `/pre-vendas/produtos?q=${encodeURIComponent(chave)}`,
+      { method: 'GET' },
+      { token },
+    );
+    const produtos = Array.isArray(dados.produtos) ? dados.produtos : [];
+    return produtos.map((produto) => this.mapearProdutoBalcao(produto));
   }
 
   private static async consultarProdutosOficiais(
