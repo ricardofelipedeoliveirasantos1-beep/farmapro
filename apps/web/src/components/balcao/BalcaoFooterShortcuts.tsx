@@ -21,13 +21,8 @@ export const BalcaoFooterShortcuts: React.FC<BalcaoFooterShortcutsProps> = ({
     },
     {
       tecla: 'F2',
-      rotulo: isEdicaoAtiva ? 'Atualizar Pré-Venda' : 'Salvar Pré-Venda',
+      rotulo: isEdicaoAtiva ? 'Atualizar e Imprimir Pré-Venda' : 'Salvar e Imprimir Pré-Venda',
       cor: 'bg-blue-600 hover:bg-blue-500 border-blue-400/70',
-    },
-    {
-      tecla: 'F3',
-      rotulo: 'Imprimir Comanda',
-      cor: 'bg-violet-600 hover:bg-violet-500 border-violet-400/70',
     },
     {
       tecla: 'F8',
@@ -58,7 +53,7 @@ export const BalcaoFooterShortcuts: React.FC<BalcaoFooterShortcutsProps> = ({
 
   return (
     <footer className="w-full h-14 shrink-0 bg-gradient-to-r from-[#0a1e38] via-[#0f2d59] to-[#0a1e38] border-t border-blue-900/80 text-white px-3 py-2 shadow-md select-none font-sans z-30 flex items-center">
-      <div className="w-full grid grid-cols-8 gap-1.5 sm:gap-2">
+      <div className="w-full grid grid-cols-7 gap-1.5 sm:gap-2">
         {atalhos.map((item) => (
           <div
             key={item.tecla}

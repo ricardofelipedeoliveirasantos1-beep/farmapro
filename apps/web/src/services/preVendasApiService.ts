@@ -934,6 +934,51 @@ export class PreVendasApiService {
     return this.mapearPreVenda(dados.preVenda);
   }
 
+  /**
+   * Recupera uma Pré-Venda para a sacola do Balcão a partir do número público
+   * de 5 dígitos (lido por código de barras ou digitado).
+   *
+   * É o ÚNICO caminho de recuperação previsto pelo produto. O módulo de Caixa
+   * não possui campo, botão nem rotina equivalente.
+   *
+   * A API devolve 409 quando a pré-venda já foi utilizada, cancelada, expirada
+   * ou está reservada por outra sessão — a mensagem exata é repassada à UI.
+   */
+  static async recuperarPreVenda(
+    codigo: string,
+    token?: string | null,
+  ): Promise<PreVendaDemo> {
+    const numero = normalizarNumeroPublico(codigo);
+    if (!numero) {
+      throw new PreVendaApiError(
+        'CODIGO_INVALIDO',
+        'Informe os 5 dígitos da pré-venda ou leia o código de barras.',
+      );
+    }
+
+    const dados = await this.requisitar<{
+      sucesso?: boolean;
+      preVenda?: any;
+      mensagem?: string;
+    }>(
+      '/pre-vendas/recuperar',
+      {
+        method: 'POST',
+        body: JSON.stringify({ codigo: numero, sessaoId: obterSessaoPainelVenda() }),
+      },
+      { token },
+    );
+
+    if (!dados?.preVenda) {
+      throw new PreVendaApiError(
+        'NAO_ENCONTRADA',
+        dados?.mensagem || `Pré-venda ${numero} não encontrada.`,
+      );
+    }
+
+    return this.mapearPreVenda(dados.preVenda);
+  }
+
   /** Busca uma comanda pelo ID (UUID) diretamente na API. */
   static async buscarPreVendaPorId(
     id: string,
@@ -984,4 +1029,35 @@ export function formatarCpf(cpf: string): string {
   if (digitos.length <= 6) return `${digitos.slice(0, 3)}.${digitos.slice(3)}`;
   if (digitos.length <= 9) return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6)}`;
   return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6, 9)}-${digitos.slice(9, 11)}`;
+}
+
+/**
+ * Normaliza qualquer entrada (leitura de código de barras ou digitação)
+ * para o número público de 5 dígitos da pré-venda.
+ */
+export function normalizarNumeroPublico(valor: string): string {
+  const apenasDigitos = extrairApenasDigitos(valor);
+  if (apenasDigitos.length < 5) return '';
+  return apenasDigitos.slice(-5).padStart(5, '0');
+}
+
+/**
+ * Identificador de sessão do Painel de Venda por aba (sessionStorage).
+ * É o "cookie" de sessão para reserva atômica da pré-venda.
+ */
+const CHAVE_SESSAO_PAINEL_VENDA = 'farmapro.sessaoPainelVenda';
+
+export function obterSessaoPainelVenda(): string {
+  try {
+    const storage = typeof window !== 'undefined' ? window.sessionStorage : undefined;
+    if (!storage) return `pv-${Date.now().toString(36)}`;
+    let id = storage.getItem(CHAVE_SESSAO_PAINEL_VENDA);
+    if (!id) {
+      id = `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      storage.setItem(CHAVE_SESSAO_PAINEL_VENDA, id);
+    }
+    return id;
+  } catch {
+    return `pv-${Date.now().toString(36)}`;
+  }
 }

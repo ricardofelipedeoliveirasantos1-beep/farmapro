@@ -6,6 +6,7 @@ import {
   formatarCpf,
   SugestaoPesquisaPreVenda,
 } from '../../services/demoPreSalesService.js';
+import { normalizarNumeroPublico } from '../../services/preVendasApiService.js';
 import {
   RotateCcw,
   Search,
@@ -28,6 +29,7 @@ interface PreSalesModalProps {
   aoCancelarPreVenda?: (id: string) => void;
   aoExcluirPreVenda: (id: string) => void;
   aoImprimirPreVenda: (pv: PreVendaDemo) => void;
+  aoRecuperarPreVenda?: (codigo: string) => Promise<PreVendaDemo>;
   aoFechar: () => void;
 }
 
@@ -38,6 +40,7 @@ export const PreSalesModal: React.FC<PreSalesModalProps> = ({
   aoCarregarPreVendaNaSacola,
   aoExcluirPreVenda,
   aoImprimirPreVenda,
+  aoRecuperarPreVenda,
   aoFechar,
 }) => {
   const [termoBusca, setTermoBusca] = useState<string>('');
@@ -49,6 +52,39 @@ export const PreSalesModal: React.FC<PreSalesModalProps> = ({
   const [confirmandoExclusao, setConfirmandoExclusao] = useState<PreVendaDemo | null>(null);
   const [confirmandoSubstituicao, setConfirmandoSubstituicao] = useState<PreVendaDemo | null>(null);
   const [feedbackSucesso, setFeedbackSucesso] = useState<string>('');
+
+  // Estados para Recuperação por Código de Barras / Nº de 5 Dígitos
+  const [codigoRecuperacao, setCodigoRecuperacao] = useState<string>('');
+  const [erroRecuperacao, setErroRecuperacao] = useState<string>('');
+  const [recuperando, setRecuperando] = useState<boolean>(false);
+
+  const handleRecuperarPorCodigo = async () => {
+    const codigoNormalizado = normalizarNumeroPublico(codigoRecuperacao);
+    if (!codigoNormalizado) {
+      setErroRecuperacao('Leia o código de barras ou digite os 5 dígitos da pré-venda.');
+      return;
+    }
+    if (!aoRecuperarPreVenda) {
+      setErroRecuperacao('Função de recuperação não disponível.');
+      return;
+    }
+    setRecuperando(true);
+    setErroRecuperacao('');
+    try {
+      const pv = await aoRecuperarPreVenda(codigoNormalizado);
+      setCodigoRecuperacao('');
+      if (temSacolaAtiva) {
+        setConfirmandoSubstituicao(pv);
+      } else {
+        aoCarregarPreVendaNaSacola?.(pv);
+        aoFechar();
+      }
+    } catch (e) {
+      setErroRecuperacao(e instanceof Error ? e.message : 'Não foi possível recuperar a pré-venda.');
+    } finally {
+      setRecuperando(false);
+    }
+  };
 
   // Estados para o Dropdown de Sugestões Inteligentes (Autocomplete)
   const [mostrarSugestoes, setMostrarSugestoes] = useState<boolean>(false);
@@ -351,6 +387,32 @@ export const PreSalesModal: React.FC<PreSalesModalProps> = ({
                   </div>
                 )}
               </div>
+            )}
+          </div>
+
+          {/* Barra de Recuperação por Código de Barras / Nº de 5 Dígitos (Seção 6-7) */}
+          <div className="bg-[#e8f0fe]/60 border border-[#d2e3fc] rounded-xl p-3 flex items-center gap-2.5 text-xs text-[#1967d2] animate-in fade-in slide-in-from-top-1 duration-200">
+            <span className="font-bold text-[11px] shrink-0">Recuperar por Código:</span>
+            <input
+              type="text"
+              value={codigoRecuperacao}
+              onChange={e => setCodigoRecuperacao(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && handleRecuperarPorCodigo()}
+              placeholder="Leia o código de barras ou digite os 5 dígitos"
+              className="flex-1 pl-3 pr-2 py-1.5 bg-white border border-blue-200 rounded-lg text-[11px] font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 shadow-2xs"
+              disabled={recuperando}
+              maxLength={15}
+            />
+            <button
+              type="button"
+              onClick={handleRecuperarPorCodigo}
+              disabled={recuperando || !codigoRecuperacao.trim()}
+              className="shrink-0 px-3 py-1.5 bg-[#0c5fd1] hover:bg-[#0a4ea8] text-white font-bold text-[10px] rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+            >
+              {recuperando ? 'Recuperando...' : 'Recuperar'}
+            </button>
+            {erroRecuperacao && (
+              <span className="flex-1 text-red-600 font-medium text-[10px]">{erroRecuperacao}</span>
             )}
           </div>
 

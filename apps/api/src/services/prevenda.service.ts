@@ -6,31 +6,49 @@ import {
   PreVendaItem,
   ConsultaProdutoBalcao,
 } from '@farmapro/shared';
+import {
+  MAX_TENTATIVAS_NUMERO_PUBLICO,
+  MENSAGENS_BLOQUEIO,
+  VALIDADE_PRE_VENDA_MINUTOS,
+  avaliarRecuperacao,
+  gerarNumeroPublicoAleatorio,
+} from './preVendaRegras.js';
 
 export class PreVendaService {
   /**
-   * Gera um código curto e legível de comanda para o balcão (Ex: PV-1048).
+   * Gera um número público aleatório único de 5 dígitos (00000 a 99999, sem prefixo)
+   * dentro do escopo da empresa e filial. Nunca usa contador sequencial nem timestamp.
    */
   static async gerarCodigoComanda(
     client: pg.PoolClient | pg.Pool,
     empresaId: string,
     filialId: string,
   ): Promise<string> {
-    try {
-      const res = await client.query<{ num: string }>(
-        `SELECT nextval('seq_comandas_balcao') as num`
+    for (let tentativa = 0; tentativa < MAX_TENTATIVAS_NUMERO_PUBLICO; tentativa++) {
+      const codigo = gerarNumeroPublicoAleatorio();
+
+      const existente = await client.query<{ id: string }>(
+        `SELECT id FROM pre_vendas
+         WHERE empresa_id = $1 AND filial_id = $2 AND codigo_comanda = $3
+         LIMIT 1`,
+        [empresaId, filialId, codigo],
       );
-      const seq = res.rows[0]?.num || '1001';
-      return `PV-${seq}`;
-    } catch {
-      // Fallback robusto se a sequence não tiver sido criada
-      const resCount = await client.query<{ total: string }>(
-        `SELECT COUNT(*) as total FROM pre_vendas WHERE empresa_id = $1 AND filial_id = $2`,
-        [empresaId, filialId]
-      );
-      const nextNum = 1000 + Number(resCount.rows[0]?.total || 0) + 1;
-      return `PV-${nextNum}`;
+
+      if (existente.rows.length === 0) {
+        return codigo;
+      }
     }
+
+    throw new Error('Não foi possível gerar um número único de 5 dígitos para a pré-venda. Tente novamente.');
+  }
+
+  /**
+   * Detecta violação de restrição única (23505) usada pelo Postgres quando dois
+   * balconistas recebem o mesmo número público ao mesmo tempo.
+   */
+  private static ehViolacaoDeUnicidade(erro: unknown): boolean {
+    const codigo = (erro as { code?: string } | null | undefined)?.code;
+    return codigo === '23505';
   }
 
   /**
@@ -185,7 +203,7 @@ export class PreVendaService {
       throw new Error('Filial não informada no contexto da pré-venda.');
     }
 
-    const codigoComanda = await this.gerarCodigoComanda(client, tenant.empresaId, filialId);
+    let codigoComanda = await this.gerarCodigoComanda(client, tenant.empresaId, filialId);
 
     // Calcular valores dos itens
     let subtotalCentavos = 0;
@@ -276,46 +294,83 @@ export class PreVendaService {
     const totalDesconto = Math.min(subtotalCentavos, descontoItensCentavos + descontoGlobalCentavos);
     const totalCentavos = Math.max(0, subtotalCentavos - totalDesconto);
 
-    // Inserção da Pré-Venda
-    const resPreVenda = await client.query<{
-      id: string;
-      criado_em: string;
-    }>(
-      `
-      INSERT INTO pre_vendas (
-        empresa_id,
-        filial_id,
-        codigo_comanda,
-        atendente_id,
-        identificacao_balcao,
-        cliente_id,
-        cliente_nome,
-        cliente_cpf,
-        subtotal_centavos,
-        desconto_centavos,
-        total_centavos,
-        status,
-        validade_minutos,
-        observacoes
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'PENDENTE', 120, $12
-      ) RETURNING id, criado_em;
-    `,
-      [
-        tenant.empresaId,
-        filialId,
-        codigoComanda,
-        tenant.usuarioId,
-        dto.identificacaoBalcao || 'Balcão 01',
-        dto.clienteId || null,
-        dto.clienteNome || null,
-        dto.clienteCpf || null,
-        subtotalCentavos,
-        totalDesconto,
-        totalCentavos,
-        dto.observacoes || null,
-      ]
-    );
+    // Inserção da Pré-Venda — número público aleatório de 5 dígitos.
+    // A constraint única uq_pre_venda_codigo_filial garante ausência de repetição
+    // mesmo em emissões simultâneas; havendo colisão sorteia-se outro número.
+    const parametrosInsercao = [
+      tenant.empresaId,
+      filialId,
+      tenant.usuarioId,
+      dto.identificacaoBalcao || 'Balcão 01',
+      dto.clienteId || null,
+      dto.clienteNome || null,
+      dto.clienteCpf || null,
+      subtotalCentavos,
+      totalDesconto,
+      totalCentavos,
+      dto.observacoes || null,
+    ];
+
+    let resPreVenda: pg.QueryResult<{ id: string; criado_em: string }> | null = null;
+    let codigoComandaUsado = codigoComanda;
+
+    for (let tentativa = 0; tentativa < MAX_TENTATIVAS_NUMERO_PUBLICO; tentativa++) {
+      codigoComandaUsado =
+        tentativa === 0
+          ? codigoComanda
+          : await this.gerarCodigoComanda(client, tenant.empresaId, filialId);
+
+      try {
+        resPreVenda = await client.query<{ id: string; criado_em: string }>(
+          `
+          INSERT INTO pre_vendas (
+            empresa_id,
+            filial_id,
+            codigo_comanda,
+            atendente_id,
+            identificacao_balcao,
+            cliente_id,
+            cliente_nome,
+            cliente_cpf,
+            subtotal_centavos,
+            desconto_centavos,
+            total_centavos,
+            status,
+            validade_minutos,
+            observacoes
+          ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+            'PENDENTE', ${VALIDADE_PRE_VENDA_MINUTOS}, $12
+          ) RETURNING id, criado_em;
+        `,
+          [
+            parametrosInsercao[0],
+            parametrosInsercao[1],
+            codigoComandaUsado,
+            parametrosInsercao[2],
+            parametrosInsercao[3],
+            parametrosInsercao[4],
+            parametrosInsercao[5],
+            parametrosInsercao[6],
+            parametrosInsercao[7],
+            parametrosInsercao[8],
+            parametrosInsercao[9],
+            parametrosInsercao[10],
+          ],
+        );
+        break;
+      } catch (erro) {
+        if (!PreVendaService.ehViolacaoDeUnicidade(erro)) {
+          throw erro;
+        }
+      }
+    }
+
+    if (!resPreVenda) {
+      throw new Error('Não foi possível reservar um número único para a pré-venda. Tente novamente.');
+    }
+
+    codigoComanda = codigoComandaUsado;
 
     const preVendaId = resPreVenda.rows[0]!.id;
     const criadoEm = resPreVenda.rows[0]!.criado_em;
@@ -407,7 +462,7 @@ export class PreVendaService {
       descontoCentavos: totalDesconto,
       totalCentavos,
       status: 'PENDENTE',
-      validadeMinutos: 120,
+      validadeMinutos: VALIDADE_PRE_VENDA_MINUTOS,
       observacoes: dto.observacoes,
       criadoEm,
       itens: itensRetorno,
@@ -560,6 +615,106 @@ export class PreVendaService {
       canceladoEm: pv.cancelado_em || undefined,
       itens,
     };
+  }
+
+  /**
+   * Recupera uma Pré-Venda para a sacola do Balcão a partir do número público
+   * de 5 dígitos (lido por código de barras ou digitado).
+   *
+   * É o ÚNICO caminho de recuperação previsto pelo produto: o módulo de Caixa
+   * não possui campo, botão nem rotina equivalente.
+   *
+   * Regras aplicadas:
+   *  - bloqueio permanente após a compra paga (FINALIZADA);
+   *  - bloqueio de canceladas e de pré-vendas com mais de 24 horas;
+   *  - reserva atômica da linha (FOR UPDATE) para a sessão atual, impedindo
+   *    que outra sessão carregue a mesma pré-venda enquanto estiver em uso.
+   */
+  static async recuperarPreVenda(
+    client: pg.PoolClient | pg.Pool,
+    tenant: ContextoTenant,
+    codigoComanda: string,
+    sessaoId: string,
+  ): Promise<PreVenda> {
+    const codigoLimpo = String(codigoComanda ?? '').trim();
+    if (!codigoLimpo) {
+      throw new Error(MENSAGENS_BLOQUEIO.NAO_ENCONTRADA);
+    }
+    if (!sessaoId) {
+      throw new Error('Sessão do Painel de Venda não identificada para a recuperação da pré-venda.');
+    }
+
+    const agora = new Date();
+
+    // Trava a linha para serializar recuperações concorrentes da mesma comanda.
+    const resLinha = await client.query<{
+      id: string;
+      status: string;
+      criado_em: string;
+      validade_minutos: number;
+      reserva_sessao: string | null;
+    }>(
+      `
+      SELECT id, status, criado_em, validade_minutos, reserva_sessao
+      FROM pre_vendas
+      WHERE empresa_id = $1
+        AND filial_id = $2
+        AND (UPPER(codigo_comanda) = UPPER($3) OR LOWER(id::text) = LOWER($3))
+      FOR UPDATE;
+    `,
+      [tenant.empresaId, tenant.filialId, codigoLimpo],
+    );
+
+    const linha = resLinha.rows[0];
+    if (!linha) {
+      throw new Error(MENSAGENS_BLOQUEIO.NAO_ENCONTRADA);
+    }
+
+    const avaliacao = avaliarRecuperacao({
+      status: linha.status,
+      criadoEm: linha.criado_em,
+      validadeMinutos: Number(linha.validade_minutos),
+      agora,
+      sessaoAtual: sessaoId,
+      reservaSessao: linha.reserva_sessao,
+    });
+
+    if (!avaliacao.permitido) {
+      // Deixa o estado persistido coerente quando a expiração é descoberta aqui.
+      if (
+        avaliacao.codigo === 'EXPIRADA' &&
+        (linha.status === 'PENDENTE' || linha.status === 'EM_ATENDIMENTO')
+      ) {
+        await client.query(
+          `
+          UPDATE pre_vendas
+             SET status = 'EXPIRADA',
+                 expirado_em = COALESCE(expirado_em, $1),
+                 atualizado_em = CURRENT_TIMESTAMP
+           WHERE id = $2;
+        `,
+          [agora.toISOString(), linha.id],
+        );
+      }
+      throw new Error(avaliacao.motivo ?? MENSAGENS_BLOQUEIO.NAO_ENCONTRADA);
+    }
+
+    // Reserva atômica: marca a pré-venda como em atendimento desta sessão.
+    await client.query(
+      `
+      UPDATE pre_vendas
+         SET status = CASE WHEN status = 'PENDENTE' THEN 'EM_ATENDIMENTO' ELSE status END,
+             reserva_sessao = $1,
+             reservado_em = COALESCE(reservado_em, $2),
+             recuperado_em = $2,
+             recuperado_por_sessao = $1,
+             atualizado_em = CURRENT_TIMESTAMP
+       WHERE id = $3;
+    `,
+      [sessaoId, agora.toISOString(), linha.id],
+    );
+
+    return this.buscarPorCodigo(client, tenant, linha.id);
   }
 
   /**
@@ -777,6 +932,8 @@ export class PreVendaService {
       UPDATE pre_vendas 
       SET status = 'CANCELADA',
           cancelado_em = NOW(),
+          reserva_sessao = NULL,
+          reservado_em = NULL,
           observacoes = COALESCE(observacoes || ' | ', '') || $1
       WHERE id = $2 AND empresa_id = $3 AND filial_id = $4;
     `,
@@ -852,6 +1009,8 @@ export class PreVendaService {
           venda_id = $1,
           caixa_operador_id = $2,
           finalizado_em = NOW(),
+          reserva_sessao = NULL,
+          reservado_em = NULL,
           atualizado_em = NOW()
       WHERE id = $3 AND empresa_id = $4;
     `,
@@ -1114,7 +1273,7 @@ export class PreVendaService {
       descontoCentavos: totalDesconto,
       totalCentavos,
       status: 'PENDENTE',
-      validadeMinutos: 120,
+      validadeMinutos: VALIDADE_PRE_VENDA_MINUTOS,
       observacoes: dto.observacoes,
       criadoEm: preVendaAtual.criado_em,
       atualizadoEm: new Date().toISOString(),

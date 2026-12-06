@@ -410,24 +410,6 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
     setModalVendedorAberto(true);
   };
 
-  // Imprimir Pré-venda (F3) — Imprime exclusivamente a comanda já salva, sem duplicar registros (Seção 8)
-  const handleImprimirPreVenda = () => {
-    if (comandaConcluida) {
-      window.print();
-      return;
-    }
-
-    const preVendaAlvo = ultimaPreVendaCriada || (listaPreVendas.length > 0 ? listaPreVendas[0] : null);
-    if (preVendaAlvo) {
-      setComandaConcluida(preVendaAlvo);
-      setTimeout(() => {
-        window.print();
-      }, 150);
-    } else {
-      alert('Nenhuma pré-venda salva para imprimir. Inicie o salvamento utilizando F2.');
-    }
-  };
-
   // Confirmação final após validação do vendedor (2º Enter no modal).
   // A operação só é dada como concluída depois da confirmação real da API/PostgreSQL.
   const handleConfirmarVendedorPreVenda = async (vendedor: VendedorResponsavel) => {
@@ -608,21 +590,14 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         return;
       }
 
-      // 4. F2: Salvar Pré-Venda
+      // 4. F2: Salvar e Imprimir Pré-Venda (a impressão ocorre após a gravação)
       if (e.key === 'F2') {
         e.preventDefault();
         handleIniciarSalvarPreVenda();
         return;
       }
 
-      // 5. F3: Imprimir Pré-Venda
-      if (e.key === 'F3') {
-        e.preventDefault();
-        handleImprimirPreVenda();
-        return;
-      }
-
-      // 6. F4: Abrir fila e histórico de pré-vendas
+      // 5. F4: Abrir fila e histórico de pré-vendas
       if (e.key === 'F4') {
         e.preventDefault();
         setModoExclusaoSacola(false);
@@ -630,14 +605,14 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         return;
       }
 
-      // 7. F8: Selecionar e excluir produto da sacola
+      // 6. F8: Selecionar e excluir produto da sacola
       if (e.key === 'F8') {
         e.preventDefault();
         handleAtivarModoExclusao();
         return;
       }
 
-      // 8. F10: Identificar Cliente
+      // 7. F10: Identificar Cliente
       if (e.key === 'F10') {
         e.preventDefault();
         setModoExclusaoSacola(false);
@@ -645,7 +620,7 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
         return;
       }
 
-      // 10. Ações de Teclado sem nenhum modal aberto
+      // 8. Ações de Teclado sem nenhum modal aberto
       if (!isAnyModalOpen()) {
         // Se estiver no Modo de Exclusão Interativo (F8)
         if (modoExclusaoSacola) {
@@ -862,9 +837,6 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
                 setModoExclusaoSacola(false);
               }
             }}
-            aoSalvarPreVenda={handleIniciarSalvarPreVenda}
-            aoImprimirPreVenda={handleImprimirPreVenda}
-            temUltimaPreVenda={!!ultimaPreVendaCriada || !!comandaConcluida}
             aoAbrirCliente={() => setModalClienteAberto(true)}
             aoAbrirDesconto={() => setModalDescontoAberto(true)}
             modoExclusao={modoExclusaoSacola}
@@ -1019,6 +991,15 @@ export const BalcaoConsultaScreen: React.FC<BalcaoConsultaScreenProps> = ({
           setTimeout(() => {
             window.print();
           }, 150);
+        }}
+        aoRecuperarPreVenda={async codigo => {
+          try {
+            return await PreVendasApiService.recuperarPreVenda(codigo, token);
+          } catch (e) {
+            throw e instanceof PreVendaApiError
+              ? new Error(e.message)
+              : new Error('Não foi possível recuperar a pré-venda.');
+          }
         }}
         aoFechar={() => {
           setModalPreVendasAberto(false);

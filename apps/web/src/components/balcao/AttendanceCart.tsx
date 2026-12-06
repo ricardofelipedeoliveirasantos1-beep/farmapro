@@ -71,9 +71,6 @@ interface AttendanceCartProps {
   aoDescartarEdicaoPreVenda?: () => void;
   aoRemoverItem?: (idx: number) => void;
   aoLimparSacola?: () => void;
-  aoSalvarPreVenda: () => void;
-  aoImprimirPreVenda: () => void;
-  temUltimaPreVenda?: boolean;
   aoAbrirCliente: () => void;
   aoAbrirDesconto?: () => void;
   aoAlterarQuantidade?: (idx: number, novaQtd: number) => void;

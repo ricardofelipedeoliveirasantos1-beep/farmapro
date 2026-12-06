@@ -43,9 +43,20 @@ function obterIdempotenciaValida(chave: string) {
   return registrado;
 }
 
-function ehErroConexaoOuBancoIndisponivel(err: any): boolean {
-  if (!err) return false;
-  const msg = `${err?.message || ''} ${err?.code || ''} ${err?.name || ''} ${JSON.stringify(err?.aggregateErrors || [])}`;
+function limparCacheIdempotenciaExpirado(): void {
+  if (cacheIdempotencia.size < 500) return;
+  const agora = Date.now();
+  for (const [k, v] of cacheIdempotencia.entries()) {
+    if (v.expiraEm <= agora) {
+      cacheIdempotencia.delete(k);
+    }
+  }
+}
+
+function ehErroConexaoOuBancoIndisponivel(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return !process.env.DATABASE_URL;
+  const e = err as { message?: string; code?: string; name?: string; aggregateErrors?: unknown[] };
+  const msg = `${e.message || ''} ${e.code || ''} ${e.name || ''} ${JSON.stringify(e.aggregateErrors || [])}`;
   return (
     msg.includes('ECONNREFUSED') ||
     msg.includes('connection') ||
@@ -177,6 +188,7 @@ export async function rotasPreVenda(fastify: FastifyInstance): Promise<void> {
 
         try {
           const resultado = await promessa;
+          limparCacheIdempotenciaExpirado();
           cacheIdempotencia.set(chaveIdempotencia, {
             ...resultado,
             expiraEm: Date.now() + JANELA_IDEMPOTENCIA_MS,
@@ -291,6 +303,85 @@ export async function rotasPreVenda(fastify: FastifyInstance): Promise<void> {
         });
       }
     }
+  );
+
+  /**
+   * POST /api/pre-vendas/recuperar
+   * ÚNICO caminho de recuperação de Pré-Venda para a sacola do Balcão.
+   *
+   * Recebe o número público de 5 dígitos (lido por código de barras ou digitado)
+   * e a identificação da sessão do Painel de Venda. Aplica validade de 24 horas,
+   * bloqueio permanente após compra paga e reserva atômica da pré-venda.
+   *
+   * Deliberadamente NÃO aceita 'pdv:acesso': o módulo de Caixa não possui
+   * rotina de recuperação.
+   */
+  fastify.post(
+    '/api/pre-vendas/recuperar',
+    {
+      preHandler: [
+        exigirTenantAutenticado,
+        async (request: FastifyRequest, reply: FastifyReply) => {
+          const permissions = (request as any).usuario?.permissoes || [];
+          const podeRecuperar =
+            permissions.includes('pre_venda:consultar') ||
+            permissions.includes('balcao:consultar');
+
+          if (!podeRecuperar) {
+            return reply.status(403).send({
+              sucesso: false,
+              mensagem:
+                'Acesso negado: a recuperação de pré-venda é exclusiva do Painel de Venda.',
+            });
+          }
+        },
+      ],
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const tenant = request.tenant!;
+      const body = (request.body || {}) as {
+        codigo?: unknown;
+        sessaoId?: unknown;
+      };
+
+      const codigo = String(body.codigo ?? '').trim();
+      const sessaoId = String(body.sessaoId ?? '').trim();
+
+      if (!codigo) {
+        return reply.status(400).send({
+          sucesso: false,
+          mensagem: 'Informe o número de 5 dígitos ou o código de barras da pré-venda.',
+        });
+      }
+
+      if (!sessaoId) {
+        return reply.status(400).send({
+          sucesso: false,
+          mensagem: 'Sessão do Painel de Venda não identificada.',
+        });
+      }
+
+      try {
+        const preVenda = await fastify.db.executarTransacaoTenant(tenant, async (client) => {
+          return await PreVendaService.recuperarPreVenda(client, tenant, codigo, sessaoId);
+        });
+
+        return reply.status(200).send({
+          sucesso: true,
+          preVenda,
+          situacao: 'RECUPERADA',
+        });
+      } catch (err: any) {
+        request.log.warn(err, `Recuperação de pré-venda recusada: ${codigo}`);
+        const mensagem = err.message || 'Não foi possível recuperar a pré-venda.';
+        const bloqueio =
+          typeof mensagem === 'string' && mensagem.startsWith('PRÉ-VENDA');
+        return reply.status(bloqueio ? 409 : 404).send({
+          sucesso: false,
+          mensagem,
+        });
+      }
+    },
   );
 
   /**
